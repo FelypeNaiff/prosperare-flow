@@ -126,8 +126,9 @@ const menuItems = [
     icon: Receipt,
     profiles: ["SÓCIO", "ADMINISTRADOR", "CONTADOR/GESTOR", "ASSISTENTE"],
     subItems: [
-      { title: "NFS-e", url: "/fiscal/nfse", icon: Receipt },
-      { title: "Configurações", url: "/fiscal/configuracoes", icon: Settings },
+      { title: "NFS-e via Contora", url: "/fiscal/contora/nfse", icon: FileText },
+      { title: "NFS-e — Motor próprio", url: "/fiscal/nfse", icon: Receipt },
+      { title: "Configurações fiscais", url: "/fiscal/configuracoes", icon: Settings },
     ]
   },
   {
@@ -213,8 +214,8 @@ export function AppSidebar() {
       else if (item.title === "Fluxo de Produção") permKey = "processos"
       else if (item.title === "Societário") permKey = "societario"
       else if (item.title === "Docs Flow") permKey = "docs_flow"
-      else if (item.title === "Fiscal") permKey = "fiscal"
       else if (item.title === "Financeiro") permKey = "financeiro"
+      else if (item.title === "Fiscal") permKey = "fiscal"
       else if (item.title === "Gestão de Equipe") permKey = "equipe"
       else if (item.title === "Cadastros") permKey = "cadastros"
       else if (item.title === "Configurações") permKey = "configuracoes"

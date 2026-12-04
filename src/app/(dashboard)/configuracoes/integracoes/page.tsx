@@ -9,6 +9,15 @@ import { toast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
 
 const INTEGRATIONS = [
+  {
+    id: 'contora',
+    name: 'Fiscal Contora',
+    description: 'Emissão e acompanhamento de NFS-e em homologação, com empresa, certificado A1, webhooks e artefatos.',
+    status: 'Configuração no módulo Fiscal',
+    icon: Building2,
+    color: 'text-blue-600',
+    url: 'https://fiscal.contora.com.br/documentacao'
+  },
   { 
     id: 'brasil-api', 
     name: 'Brasil API', 
@@ -117,9 +126,9 @@ export default function IntegracoesPage() {
                   "w-full text-[10px] font-black uppercase tracking-widest",
                   item.status === 'Conectado' ? "border-[#D2D7DB] text-[#2C4156]" : "bg-[#2563EB] hover:bg-[#2563EB]/90"
                 )}
-                onClick={() => handleConnect(item.name)}
+                onClick={() => item.id === 'contora' ? window.location.assign('/fiscal/nfse') : handleConnect(item.name)}
               >
-                {item.status === 'Conectado' ? "Gerenciar Chaves" : "Conectar Agora"}
+                {item.id === 'contora' ? "Abrir módulo fiscal" : item.status === 'Conectado' ? "Gerenciar Chaves" : "Conectar Agora"}
               </Button>
             </CardFooter>
           </Card>
