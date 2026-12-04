@@ -36,13 +36,22 @@ service cloud.firestore {
       allow create, update, delete: if canManageAccess();
     }
 
+    // Dados fiscais são acessados exclusivamente pelas rotas server-side, que
+    // validam token, perfil e vínculo empresarial antes de usar o Admin SDK.
+    // Impede que o fallback legado exponha notas, artefatos ou webhooks.
+    match /fiscalCompanyConfigs/{document=**} { allow read, write: if false; }
+    match /fiscalDocuments/{document=**} { allow read, write: if false; }
+    match /fiscalArtifacts/{document=**} { allow read, write: if false; }
+    match /fiscalWebhookEvents/{document=**} { allow read, write: if false; }
+
     // Compatibilidade temporária: as coleções operacionais serão segmentadas
     // por perfil e empresa nas próximas etapas. Users e accessProfiles ficam
     // fora deste fallback para que as regras específicas acima prevaleçam.
     match /{topLevelCollection}/{document=**} {
       allow read, write: if isSignedIn()
         && topLevelCollection != 'users'
-        && topLevelCollection != 'accessProfiles';
+        && topLevelCollection != 'accessProfiles'
+        && !(topLevelCollection in ['fiscalCompanyConfigs', 'fiscalDocuments', 'fiscalArtifacts', 'fiscalWebhookEvents']);
     }
   }
 }

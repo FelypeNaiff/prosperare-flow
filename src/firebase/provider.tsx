@@ -49,7 +49,14 @@ export const FirebaseProvider: React.FC<{ children: ReactNode }> = ({ children }
     }
 
     // 2. Ouvinte de Autenticação (Acesso Mestre)
+    const authStartupTimeout = window.setTimeout(() => {
+      setState(prev => prev.isAuthChecking ? {
+        ...prev, isUserLoading: false, isAuthChecking: false, userLoaded: true,
+      } : prev);
+    }, 5000);
+
     const unsubscribeAuth = onAuthStateChanged(authInstance, (firebaseUser) => {
+      window.clearTimeout(authStartupTimeout);
       if (firebaseUser) {
         // Provisionamento automático para administradores semente
         const seedAdmins = [
@@ -97,9 +104,12 @@ export const FirebaseProvider: React.FC<{ children: ReactNode }> = ({ children }
         }));
         localStorage.removeItem('prosperare_selected_user');
       }
+    }, () => {
+      window.clearTimeout(authStartupTimeout);
+      setState(prev => ({ ...prev, user: null, userData: null, selectedUser: null, isUserLoading: false, isAuthChecking: false, userLoaded: true }));
     });
 
-    return () => unsubscribeAuth();
+    return () => { window.clearTimeout(authStartupTimeout); unsubscribeAuth(); };
   }, []);
 
   const setSelectedUser = (collab: any) => {
@@ -149,12 +159,6 @@ export const useUser = () => {
   return { user, userData, selectedUser, isUserLoading, isAuthChecking, userLoaded, setSelectedUser, logoutSelectedUser };
 };
 
-export function useMemoFirebase<T>(factory: () => T, deps: React.DependencyList): T & {__memo?: boolean} {
-  return useMemo(() => {
-    const result = factory() as any;
-    if (typeof result === 'object' && result !== null) {
-      result.__memo = true;
-    }
-    return result;
-  }, deps);
+export function useMemoFirebase<T>(factory: () => T, deps: React.DependencyList): T {
+  return useMemo(factory, deps);
 }
