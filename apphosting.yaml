@@ -5,3 +5,51 @@ runConfig:
   # Increase this value if you'd like to automatically spin up
   # more instances in response to increased traffic.
   maxInstances: 1
+  timeoutSeconds: 300
+env:
+  - variable: GEMINI_API_KEY
+    secret: GEMINI_API_KEY
+  - variable: FISCAL_DATA_MODE
+    value: official
+  - variable: FIREBASE_PROJECT_ID
+    value: studio-4435305402-8a684
+  - variable: FIREBASE_USE_EMULATORS
+    value: "false"
+  - variable: NEXT_PUBLIC_FIREBASE_USE_EMULATORS
+    value: "false"
+  - variable: NEXT_PUBLIC_FIREBASE_PROJECT_ID
+    value: studio-4435305402-8a684
+  - variable: NEXT_PUBLIC_FIREBASE_APP_ID
+    value: 1:74851282547:web:488b527dea80cd7f968406
+  - variable: NEXT_PUBLIC_FIREBASE_API_KEY
+    value: AIzaSyDqm7fU0neoA_Q7ENQRwZ-xUlWTfJgGTM8
+  - variable: NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
+    value: studio-4435305402-8a684.firebaseapp.com
+  - variable: NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
+    value: "74851282547"
+  - variable: CONTORA_OPERATION_MODE
+    value: homologation
+  - variable: CONTORA_ENVIRONMENT
+    value: homologacao
+  - variable: CONTORA_ENABLED
+    value: "true"
+  - variable: CONTORA_PRODUCTION_ENABLED
+    value: "false"
+  - variable: CONTORA_PRODUCTION_EMERGENCY_STOP
+    value: "true"
+  - variable: CONTORA_NFSE_COMPETENCE_CONFIRMED
+    value: "true"
+  - variable: FISCAL_LOCAL_SIMULATION
+    value: "false"
+  - variable: CONTORA_API_TOKEN_HOMOLOGACAO
+    secret: CONTORA_API_TOKEN_HOMOLOGACAO
+    availability:
+      - RUNTIME
+  - variable: CONTORA_WEBHOOK_SECRET
+    secret: CONTORA_WEBHOOK_SECRET
+    availability:
+      - RUNTIME
+
+# Segredos são configurados no App Hosting/Secret Manager. Nenhum token é
+# versionado. O token de produção só deve ser referenciado no rollout final,
+# depois da criação do secret e da autorização expressa de ativação.

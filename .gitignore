@@ -15,6 +15,7 @@
 
 # next.js
 /.next/
+/.next-emulator/
 /out/
 
 # production
@@ -23,6 +24,7 @@
 # misc
 .DS_Store
 *.pem
+desktop.ini
 
 # debug
 npm-debug.log*
@@ -39,7 +41,12 @@ next-env.d.ts
 
 .genkit/*
 .env*
+!.env.example
+!.env.emulator
+!.env.homologation.example
+!.env.official.example
 
 # firebase
 firebase-debug.log
 firestore-debug.log
+/.firebase/
