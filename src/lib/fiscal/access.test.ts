@@ -9,6 +9,11 @@ test("cliente só acessa CNPJ próprio ou explicitamente vinculado", () => {
   assert.equal(canAccessCompany(profile, "99999999000199"), false);
 });
 
+test("empresa não autorizada permanece bloqueada antes da integração fiscal", () => {
+  const profile = { profile: "CLIENTE", cnpj: "12.345.678/0001-95", empresasVinculadas: [] };
+  assert.equal(canAccessCompany(profile, "61020600000100"), false);
+});
+
 test("cliente não administra integração; escritório autorizado administra", () => {
   assert.equal(canAdministerFiscalIntegration("CLIENTE"), false);
   assert.equal(canAdministerFiscalIntegration("ASSISTENTE"), false);

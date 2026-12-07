@@ -16,9 +16,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/hooks/use-toast";
 import { CONFIRMED_AP_MUNICIPALITIES, formatCivilDatePtBr, todayInFiscalTimeZone } from "@/lib/fiscal/contracts";
+import { buildFlowAutofillPreview, fiscalAutofillFields, mergeMissingAutofill, requiresResponsibleConfirmation, type FiscalAutofillField, type FiscalAutofillSource } from "@/lib/fiscal/autofill";
 
 const labels: Record<string, string> = { draft: "Rascunho", queued: "Aguardando", processing: "Processando", authorized: "Autorizada", rejected: "Rejeitada", technical_error: "Erro técnico", unknown: "Resultado desconhecido", cancellation_requested: "Cancelamento solicitado", cancelled: "Cancelada", replaced: "Substituída" };
 const colors: Record<string, string> = { authorized: "bg-emerald-100 text-emerald-700", cancelled: "bg-slate-200 text-slate-700", rejected: "bg-red-100 text-red-700", technical_error: "bg-red-100 text-red-700", unknown: "bg-amber-100 text-amber-800", processing: "bg-blue-100 text-blue-700", queued: "bg-blue-100 text-blue-700" };
+const autofillLabels: Record<FiscalAutofillField, string> = { legalName: "Razão social", tradeName: "Nome fantasia", taxRegime: "Regime tributário", municipalRegistration: "Inscrição municipal", cnae: "CNAE principal", street: "Logradouro", number: "Número", complement: "Complemento", district: "Bairro", city: "Município", state: "UF", postalCode: "CEP", cityCode: "Código IBGE" };
+const sourceLabels: Record<FiscalAutofillSource, string> = { configuracao_fiscal: "configuração fiscal validada", cadastro_flow: "cadastro de clientes do FLOW", contora_cnpj: "Contora — consulta por CNPJ", contora_cep: "Contora — consulta por CEP" };
 
 function clean(value: string) { return value.replace(/\D/g, ""); }
 function formatCnpj(value: string) { return clean(value).slice(0, 14).replace(/^(\d{2})(\d)/, "$1.$2").replace(/^(\d{2})\.(\d{3})(\d)/, "$1.$2.$3").replace(/\.(\d{3})(\d)/, ".$1/$2").replace(/(\d{4})(\d)/, "$1-$2"); }
@@ -34,9 +37,12 @@ export function FiscalDashboard({ portal = false }: { portal?: boolean }) {
   const [agreementCity, setAgreementCity] = useState("1600303"); const [agreement, setAgreement] = useState<any>(null);
   const [pilot, setPilot] = useState({ legalName: "", tradeName: "", cnpj: "", taxRegime: "", municipalRegistration: "", cnae: "", street: "", number: "", complement: "", district: "", city: "", state: "", postalCode: "", cityCode: "", responsibleConfirmed: false, remoteHomologationAuthorized: false });
   const [registryBusy, setRegistryBusy] = useState<"cnpj" | "cep" | "">("");
-  const [lastCnpjLookup, setLastCnpjLookup] = useState("");
   const [autoFilled, setAutoFilled] = useState<Set<string>>(new Set());
   const [registryInfo, setRegistryInfo] = useState<{ status?: string; secondaryCnaes?: Array<{ code: string; description: string }>; message?: string }>({});
+  const [autofillOrigins, setAutofillOrigins] = useState<Partial<Record<FiscalAutofillField, FiscalAutofillSource>>>({});
+  const [autofillDivergences, setAutofillDivergences] = useState<Array<{ field: FiscalAutofillField; kept: string; candidate: string; keptSource: FiscalAutofillSource; candidateSource: FiscalAutofillSource }>>([]);
+  const [autofillPending, setAutofillPending] = useState<FiscalAutofillField[]>([]);
+  const [coverageInfo, setCoverageInfo] = useState<any>(null);
   const [municipalities, setMunicipalities] = useState<Array<{ code: string; name: string }>>([]);
   const [cnaeQuery, setCnaeQuery] = useState(""); const [cnaeResults, setCnaeResults] = useState<Array<{ code: string; description: string }>>([]);
   const [companySearch, setCompanySearch] = useState("");
@@ -103,32 +109,28 @@ export function FiscalDashboard({ portal = false }: { portal?: boolean }) {
     finally { setBusy(""); }
   }
 
-  async function registryLookup(type: "cnpj" | "cep", value: string) {
-    const normalized = clean(value);
-    if (type === "cnpj" && normalized === lastCnpjLookup) return;
-    setRegistryBusy(type);
+  function autoFillFromFlow() {
+    const preview = buildFlowAutofillPreview(selectedClient, configuration);
+    const merged = mergeMissingAutofill(pilot, preview.values, "cadastro_flow", preview.origins);
+    setPilot(merged.next as typeof pilot); setAutoFilled(new Set(merged.applied)); setAutofillOrigins(preview.origins);
+    setAutofillDivergences([...preview.divergences, ...merged.divergences]); setAutofillPending(fiscalAutofillFields.filter((field) => !String(merged.next[field] || "").trim()));
+    setRegistryInfo({ message: "Cadastro existente do FLOW consultado. Nenhum valor previamente preenchido foi sobrescrito." });
+  }
+
+  async function contoraLookup(type: "cnpj" | "cep" | "coverage", value: string) {
+    setRegistryBusy(type === "coverage" ? "cep" : type);
     try {
       const token = await auth.currentUser?.getIdToken(); if (!token) throw new Error("Sessão expirada.");
-      const response = await fetch(`/api/registry?type=${type}&value=${encodeURIComponent(normalized)}`, { headers: { Authorization: `Bearer ${token}` } });
+      const response = await fetch(`/api/fiscal/autofill?companyCnpj=${encodeURIComponent(cnpj)}&kind=${type}&value=${encodeURIComponent(clean(value))}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
       const result = await response.json(); if (!response.ok) throw new Error(result.error || "Consulta indisponível.");
-      const data = result.data; const applied: string[] = [];
-      setPilot((current) => {
-        const next = { ...current } as any;
-        const candidates = type === "cnpj" ? {
-          legalName: data.legalName, tradeName: data.tradeName, cnae: data.primaryCnae, street: data.street, number: data.number,
-          complement: data.complement, district: data.district, city: data.city, state: data.state, postalCode: formatCep(data.postalCode || ""), cityCode: data.cityCode,
-        } : { street: data.street, complement: data.complement, district: data.district, city: data.city, state: data.state, cityCode: data.cityCode };
-        for (const [field, candidate] of Object.entries(candidates)) {
-          if (candidate && !String(next[field] || "").trim()) { next[field] = candidate; applied.push(field); }
-        }
-        if (type === "cnpj" && data.mei === true) { next.taxRegime = "MEI"; applied.push("taxRegime"); }
-        else if (type === "cnpj" && data.simpleNational === true) { next.taxRegime = "SIMPLES NACIONAL"; applied.push("taxRegime"); }
-        return next;
-      });
-      setAutoFilled((current) => new Set([...current, ...applied]));
-      if (type === "cnpj") { setLastCnpjLookup(normalized); setRegistryInfo({ status: data.registrationStatus, secondaryCnaes: data.secondaryCnaes, message: "Consulta concluída pela BrasilAPI. Confira todos os dados antes de salvar." }); }
-      else setRegistryInfo((current) => ({ ...current, message: "CEP consultado no ViaCEP. Campos já preenchidos foram preservados." }));
-      toast({ title: "Consulta concluída", description: applied.length ? `${applied.length} campo(s) vazio(s) preenchido(s). Dados existentes foram preservados.` : "Nenhum campo existente foi sobrescrito." });
+      if (type === "coverage") { setCoverageInfo(result.data.coverage); setRegistryInfo({ message: "Cobertura municipal consultada na Contora. A resposta é informativa e não altera o formulário." }); return; }
+      const source: FiscalAutofillSource = type === "cnpj" ? "contora_cnpj" : "contora_cep";
+      const merged = mergeMissingAutofill(pilot, result.data.values || {}, source, autofillOrigins);
+      setPilot(merged.next as typeof pilot); setAutoFilled((current) => new Set([...current, ...merged.applied]));
+      setAutofillOrigins((current) => ({ ...current, ...Object.fromEntries(merged.applied.map((field) => [field, source])) }));
+      setAutofillDivergences((current) => [...current, ...merged.divergences]); setAutofillPending(fiscalAutofillFields.filter((field) => !String(merged.next[field] || "").trim()));
+      setRegistryInfo({ message: `Consulta ${type === "cnpj" ? "CNPJ" : "CEP"} concluída na Contora. Campos existentes foram preservados.` });
+      toast({ title: "Consulta concluída", description: merged.applied.length ? `${merged.applied.length} campo(s) vazio(s) preenchido(s). Dados existentes foram preservados.` : "Nenhum campo existente foi sobrescrito." });
     } catch (error) { toast({ variant: "destructive", title: "Consulta cadastral indisponível", description: error instanceof Error ? error.message : "Use o preenchimento manual." }); }
     finally { setRegistryBusy(""); }
   }
@@ -171,19 +173,17 @@ export function FiscalDashboard({ portal = false }: { portal?: boolean }) {
     return `${client.razaoSocial || ""} ${client.nomeFantasia || ""} ${client.cnpj || ""}`.toLocaleLowerCase("pt-BR").includes(query) || clean(client.cnpj || "").includes(clean(query));
   });
   function openFiscalDialog() {
-    const address = selectedClient?.endereco || selectedClient?.address || {};
-    setPilot((current) => ({ ...current, legalName: selectedClient?.razaoSocial || "", tradeName: selectedClient?.nomeFantasia || "", cnpj: selectedClient?.cnpj || cnpj,
-      taxRegime: configuration?.taxRegime || selectedClient?.regime || "", municipalRegistration: configuration?.municipalRegistration || selectedClient?.inscricaoMunicipal || "",
-      cnae: configuration?.cnae || selectedClient?.cnae || "", street: address.logradouro || selectedClient?.logradouro || "", number: address.numero || selectedClient?.numero || "",
-      complement: address.complemento || "", district: address.bairro || selectedClient?.bairro || "", city: configuration?.city || address.cidade || selectedClient?.cidade || "",
-      state: configuration?.state || address.uf || selectedClient?.uf || "", postalCode: address.cep || selectedClient?.cep || "", cityCode: configuration?.cityCode || address.codigoIbge || selectedClient?.codigoIbge || "",
-      responsibleConfirmed: false, remoteHomologationAuthorized: false }));
+    const preview = buildFlowAutofillPreview(selectedClient, configuration);
+    setPilot((current) => ({ ...current, legalName: "", tradeName: "", cnpj: selectedClient?.cnpj || cnpj,
+      taxRegime: configuration?.taxRegime || "", municipalRegistration: configuration?.municipalRegistration || "", cnae: configuration?.cnae || "", street: "", number: "", complement: "", district: "",
+      city: configuration?.city || "", state: configuration?.state || "", postalCode: "", cityCode: configuration?.cityCode || "", responsibleConfirmed: false, remoteHomologationAuthorized: false }));
+    setAutoFilled(new Set()); setAutofillOrigins(Object.fromEntries(Object.entries(preview.origins).filter(([, source]) => source === "configuracao_fiscal"))); setAutofillDivergences([]); setAutofillPending([]); setCoverageInfo(null); setRegistryInfo({});
     setPilotOpen(true);
   }
   const pilotFields = selectedClient ? [
-    ["Razão social", selectedClient.razaoSocial], ["CNPJ", selectedClient.cnpj], ["Regime tributário", selectedClient.regime],
-    ["Inscrição municipal", selectedClient.inscricaoMunicipal], ["Município", selectedClient.endereco?.cidade || selectedClient.cidade],
-    ["Código IBGE", selectedClient.endereco?.codigoIbge || selectedClient.codigoIbge], ["Endereço", selectedClient.endereco?.logradouro || selectedClient.logradouro],
+    ["Razão social", selectedClient.corporateName || selectedClient.razaoSocial], ["CNPJ", selectedClient.cnpj], ["Regime tributário", selectedClient.taxRegime || selectedClient.regime],
+    ["Inscrição municipal", selectedClient.cityRegistration || selectedClient.inscricaoMunicipal], ["Município", selectedClient.city || selectedClient.endereco?.cidade],
+    ["Código IBGE", selectedClient.cityCode || selectedClient.codigoIbge || selectedClient.endereco?.codigoIbge], ["Endereço", (typeof selectedClient.address === "string" ? selectedClient.address : "") || selectedClient.endereco?.logradouro],
   ] : [];
   return <div className="space-y-6">
     <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
@@ -219,8 +219,9 @@ export function FiscalDashboard({ portal = false }: { portal?: boolean }) {
     {!portal && configuration?.providerCompanyId && <Card><CardHeader><CardTitle className="text-base">Certificado digital A1</CardTitle></CardHeader><CardContent className="space-y-2"><p className="text-sm text-slate-700">O upload pelo FLOW permanece desabilitado. Cadastre o certificado diretamente no console da Contora e use “Atualizar situação do certificado”. O FLOW não lê arquivos PFX nem solicita a senha.</p><p className="text-xs text-slate-600">Aceito: A1 da própria emitente ou da matriz/filial com a mesma raiz de CNPJ. A Contora não suporta emissão por procuração com certificado de CNPJ diferente. A autorização do funcionário no FLOW é independente da titularidade do certificado.</p>{configuration?.certificate?.ownership === "different_root" && <p className="text-sm font-medium text-red-700">Emissão bloqueada: certificado de raiz de CNPJ diferente.</p>}</CardContent></Card>}
     {agreement && <Card><CardHeader><CardTitle className="text-base">Consulta de convênio municipal</CardTitle></CardHeader><CardContent className="grid gap-2 text-sm md:grid-cols-2"><p><b>Município:</b> {agreement.municipality || "Não informado"}</p><p><b>Código IBGE:</b> {agreement.cityCode}</p><p><b>Situação:</b> {agreement.status ?? "Não informada"}</p><p><b>Disponibilidade:</b> {agreement.availability === null ? "Não informada" : String(agreement.availability)}</p><p><b>Ambiente:</b> {agreement.environment}</p><p><b>Última consulta:</b> {new Date(agreement.checkedAt).toLocaleString("pt-BR")}</p>{agreement.verified === false && <p className="text-amber-700 md:col-span-2">A API retornou verified:false. Isso não é tratado automaticamente como indisponibilidade municipal.</p>}{agreement.rejection && <RejectionDetails rejection={agreement.rejection} />}</CardContent></Card>}
     <Dialog open={pilotOpen} onOpenChange={setPilotOpen}><DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto"><DialogHeader><DialogTitle>{state?.dataMode === "official" ? `Configuração fiscal — ${selectedClient?.nomeFantasia || selectedClient?.razaoSocial || "empresa selecionada"}` : "Empresa piloto — PROSPERARE SERVIÇOS CONTÁBEIS"}</DialogTitle></DialogHeader><p className="text-sm text-slate-600">{state?.dataMode === "official" ? "Os dados abaixo serão armazenados somente na configuração fiscal vinculada ao cliente existente. O cadastro principal não será sobrescrito." : "Consulte os dados públicos, confira e edite antes de salvar. O cadastro será salvo exclusivamente no Firebase Emulator."}</p><div className="grid gap-4 md:grid-cols-2">
-      <div className="md:col-span-2"><Label>CNPJ</Label><div className="flex gap-2"><Input value={pilot.cnpj} placeholder="00.000.000/0000-00" onChange={(e) => { setPilot({ ...pilot, cnpj: formatCnpj(e.target.value) }); setLastCnpjLookup(""); }} onBlur={() => clean(pilot.cnpj).length === 14 && registryLookup("cnpj", pilot.cnpj)} /><Button type="button" variant="outline" onClick={() => registryLookup("cnpj", pilot.cnpj)} disabled={registryBusy === "cnpj"}>{registryBusy === "cnpj" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}Consultar CNPJ</Button></div></div>
+      <div className="md:col-span-2"><Label>CNPJ</Label><div className="flex gap-2"><Input value={pilot.cnpj} placeholder="00.000.000/0000-00" onChange={(e) => setPilot({ ...pilot, cnpj: formatCnpj(e.target.value) })} /><Button type="button" variant="outline" onClick={autoFillFromFlow}><CheckCircle2 className="mr-2 h-4 w-4" />Preencher dados automaticamente</Button><Button type="button" variant="outline" onClick={() => contoraLookup("cnpj", pilot.cnpj)} disabled={registryBusy === "cnpj"}>{registryBusy === "cnpj" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}Consultar Contora</Button></div><p className="mt-1 text-xs text-slate-600">Primeiro reutiliza o cadastro do FLOW. A consulta externa é opcional e nunca sobrescreve valores existentes.</p></div>
       {registryInfo.message && <Alert className="border-emerald-200 bg-emerald-50 md:col-span-2"><CheckCircle2 className="h-4 w-4" /><AlertTitle>Dados cadastrais consultados</AlertTitle><AlertDescription>{registryInfo.message}{registryInfo.status ? ` Situação cadastral: ${registryInfo.status}.` : ""}</AlertDescription></Alert>}
+      {(Object.keys(autofillOrigins).length > 0 || autofillDivergences.length > 0 || autofillPending.length > 0) && <div className="space-y-2 rounded-md border bg-slate-50 p-3 text-xs md:col-span-2"><p className="font-medium">Origem e revisão dos dados</p><div className="grid gap-1 md:grid-cols-2">{Object.entries(autofillOrigins).map(([field, source]) => <p key={field}><b>{autofillLabels[field as FiscalAutofillField]}:</b> {sourceLabels[source as FiscalAutofillSource]}{requiresResponsibleConfirmation(field as FiscalAutofillField) ? " — confirmação obrigatória" : ""}</p>)}</div>{autofillDivergences.length > 0 && <div className="rounded border border-amber-200 bg-amber-50 p-2 text-amber-900"><b>Divergências preservadas:</b>{autofillDivergences.map((item, index) => <p key={`${item.field}-${index}`}>{autofillLabels[item.field]}: mantido “{item.kept}”; alternativa “{item.candidate}”.</p>)}</div>}{autofillPending.length > 0 && <p className="text-amber-800"><b>Pendentes:</b> {autofillPending.map((field) => autofillLabels[field]).join(", ")}.</p>}</div>}
       <Field label="Razão social" value={pilot.legalName} onChange={(v) => setPilot({ ...pilot, legalName: v })} automatic={autoFilled.has("legalName")} /><Field label="Nome fantasia" value={pilot.tradeName} onChange={(v) => setPilot({ ...pilot, tradeName: v })} automatic={autoFilled.has("tradeName")} />
       <div><Label>Regime tributário</Label><Select value={pilot.taxRegime} onValueChange={(v) => setPilot({ ...pilot, taxRegime: v })}><SelectTrigger><SelectValue placeholder="Selecione após conferir" /></SelectTrigger><SelectContent><SelectItem value="MEI">MEI</SelectItem><SelectItem value="SIMPLES NACIONAL">Simples Nacional</SelectItem><SelectItem value="LUCRO PRESUMIDO">Lucro Presumido</SelectItem><SelectItem value="LUCRO REAL">Lucro Real</SelectItem></SelectContent></Select><p className="mt-1 text-xs text-amber-700">Confirme manualmente; a consulta não presume regime sem informação explícita.</p></div>
       <Field label="Inscrição municipal" value={pilot.municipalRegistration} onChange={(v) => setPilot({ ...pilot, municipalRegistration: v })} /><Field label="CNAE principal" value={pilot.cnae} onChange={(v) => setPilot({ ...pilot, cnae: clean(v).slice(0, 7) })} automatic={autoFilled.has("cnae")} />
@@ -229,7 +230,8 @@ export function FiscalDashboard({ portal = false }: { portal?: boolean }) {
       <Field label="Logradouro" value={pilot.street} onChange={(v) => setPilot({ ...pilot, street: v })} automatic={autoFilled.has("street")} /><Field label="Número" value={pilot.number} onChange={(v) => setPilot({ ...pilot, number: v })} automatic={autoFilled.has("number")} />
       <Field label="Complemento" value={pilot.complement} onChange={(v) => setPilot({ ...pilot, complement: v })} automatic={autoFilled.has("complement")} /><Field label="Bairro" value={pilot.district} onChange={(v) => setPilot({ ...pilot, district: v })} automatic={autoFilled.has("district")} />
       <div><Label>Município</Label>{municipalities.length ? <Select value={pilot.cityCode} onValueChange={(code) => { const selected = municipalities.find((item) => item.code === code); setPilot({ ...pilot, cityCode: code, city: selected?.name || pilot.city }); }}><SelectTrigger><SelectValue placeholder="Selecione o município" /></SelectTrigger><SelectContent>{municipalities.map((item) => <SelectItem key={item.code} value={item.code}>{item.name}</SelectItem>)}</SelectContent></Select> : <Input value={pilot.city} onChange={(e) => setPilot({ ...pilot, city: e.target.value })} />}{autoFilled.has("city") && <p className="mt-1 text-[10px] font-medium text-emerald-700">Preenchido por API — selecione para alterar</p>}</div><Field label="UF" value={pilot.state} onChange={(v) => setPilot({ ...pilot, state: v.toUpperCase().slice(0, 2), city: "", cityCode: "" })} automatic={autoFilled.has("state")} />
-      <div><Label>CEP</Label><div className="flex gap-2"><Input value={pilot.postalCode} placeholder="00000-000" onChange={(e) => setPilot({ ...pilot, postalCode: formatCep(e.target.value) })} /><Button type="button" variant="outline" onClick={() => registryLookup("cep", pilot.postalCode)} disabled={registryBusy === "cep"}>{registryBusy === "cep" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}<span className="sr-only">Consultar CEP</span></Button></div></div><Field label="Código IBGE" value={pilot.cityCode} onChange={(v) => setPilot({ ...pilot, cityCode: clean(v).slice(0, 7) })} automatic={autoFilled.has("cityCode")} />
+      <div><Label>CEP</Label><div className="flex gap-2"><Input value={pilot.postalCode} placeholder="00000-000" onChange={(e) => setPilot({ ...pilot, postalCode: formatCep(e.target.value) })} /><Button type="button" variant="outline" onClick={() => contoraLookup("cep", pilot.postalCode)} disabled={registryBusy === "cep"}>{registryBusy === "cep" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}<span className="sr-only">Consultar CEP na Contora</span></Button></div></div><div><Field label="Código IBGE" value={pilot.cityCode} onChange={(v) => setPilot({ ...pilot, cityCode: clean(v).slice(0, 7) })} automatic={autoFilled.has("cityCode")} /><Button className="mt-2" type="button" size="sm" variant="outline" onClick={() => contoraLookup("coverage", pilot.cityCode)}>Verificar cobertura NFS-e</Button></div>
+      {coverageInfo && <div className="rounded-md border bg-blue-50 p-3 text-xs md:col-span-2"><p className="font-medium">Resposta de cobertura Contora</p><pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap">{JSON.stringify(coverageInfo, null, 2)}</pre><p className="mt-1 text-slate-600">Informação somente leitura; nenhum campo foi alterado.</p></div>}
       <label className="flex items-start gap-2 text-sm md:col-span-2"><input type="checkbox" className="mt-1" checked={pilot.responsibleConfirmed} onChange={(e) => setPilot({ ...pilot, responsibleConfirmed: e.target.checked })} /><span>Confirmo que o CNPJ e os dados cadastrais acima são reais e foram conferidos pelo responsável.</span></label>
       <label className="flex items-start gap-2 text-sm md:col-span-2"><input type="checkbox" className="mt-1" checked={pilot.remoteHomologationAuthorized} onChange={(e) => setPilot({ ...pilot, remoteHomologationAuthorized: e.target.checked })} /><span>Autorizo expressamente esta empresa para operações na homologação real da Contora. Produção permanece bloqueada.</span></label>
     </div><Button onClick={savePilot} disabled={!!busy}>{busy === "pilot" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}{state?.dataMode === "official" ? "Salvar configuração fiscal em homologação" : "Salvar empresa piloto no emulador"}</Button></DialogContent></Dialog>
@@ -242,5 +244,5 @@ function RejectionDetails({ rejection }: { rejection: any }) {
 }
 
 function Field({ label, value, onChange, type = "text", automatic = false }: { label: string; value: string; onChange: (value: string) => void; type?: string; automatic?: boolean }) {
-  return <div><div className="flex items-center justify-between"><Label>{label}</Label>{automatic && <span className="text-[10px] font-medium text-emerald-700">Preenchido por API</span>}</div><Input type={type} value={value} onChange={(event) => onChange(event.target.value)} /></div>;
+  return <div><div className="flex items-center justify-between"><Label>{label}</Label>{automatic && <span className="text-[10px] font-medium text-emerald-700">Preenchido sem sobrescrever</span>}</div><Input type={type} value={value} onChange={(event) => onChange(event.target.value)} /></div>;
 }

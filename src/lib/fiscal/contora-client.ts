@@ -65,6 +65,9 @@ export class ContoraClient {
   }
 
   testConnection() { return this.request<any>("/me"); }
+  lookupCnpj(cnpj: string) { return this.request<any>(`/utils/cnpj/${encodeURIComponent(cnpj)}`); }
+  lookupCep(cep: string) { return this.request<any>(`/utils/cep/${encodeURIComponent(cep)}`); }
+  lookupNfseCoverage(cityCode: string) { return this.request<any>(`/utils/nfse-coverage/${encodeURIComponent(cityCode)}`); }
   upsertCompany(cnpj: string, payload: unknown) { return this.request<any>(`/companies/by-document/${cnpj}`, { method: "PUT", body: JSON.stringify(payload) }); }
   getCompany(company: string) { return this.request<any>(`/companies/${company}`); }
   getNfseMunicipalAgreement(company: string, cityCode: string) { return this.request<any>(`/companies/${company}/nfse/adn-convenio/${cityCode}`); }
