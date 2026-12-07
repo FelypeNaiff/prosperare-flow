@@ -17,6 +17,9 @@ const withPWA = withPWAInit({
 });
 
 const nextConfig: NextConfig = {
+  // O App Hosting executa `.next/standalone/server.js`. Declarar o mesmo
+  // formato localmente torna o pacote verificavel antes da publicacao.
+  output: 'standalone',
   // O ambiente de homologacao local e servido por localhost:3002. Mantemos
   // 127.0.0.1 permitido para que atalhos antigos nao percam os chunks do Next.
   allowedDevOrigins: ['localhost', '127.0.0.1', '192.168.1.79'],
@@ -27,6 +30,23 @@ const nextConfig: NextConfig = {
     serverActions: {
       bodySizeLimit: '25mb', // upload de PDFs para Análise Fiscal IA
     },
+  },
+  async headers() {
+    return [
+      {
+        source: '/sw.js',
+        headers: [
+          { key: 'Cache-Control', value: 'no-cache, no-store, must-revalidate' },
+          { key: 'Service-Worker-Allowed', value: '/' },
+        ],
+      },
+      {
+        source: '/manifest.json',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=0, must-revalidate' },
+        ],
+      },
+    ];
   },
   images: {
     remotePatterns: [
