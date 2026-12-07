@@ -6,6 +6,14 @@ runConfig:
   # more instances in response to increased traffic.
   maxInstances: 1
   timeoutSeconds: 300
+
+# O adaptador Next.js do App Hosting otimiza o bundle e pode descartar arquivos
+# gerados durante `next build`. Preservamos a saída completa para que sw.js,
+# Workbox e o worker customizado gerados em public/ sejam publicados juntos.
+outputFiles:
+  serverApp:
+    include: [.]
+
 env:
   - variable: GEMINI_API_KEY
     secret: GEMINI_API_KEY
