@@ -43,6 +43,24 @@ test("consulta convênio no escopo exato da empresa e do município", async () =
   } finally { global.fetch = previous; }
 });
 
+test("usa os endpoints documentados de utilidades somente com GET", async () => {
+  env(); const previous = global.fetch; const requests: Array<{ url: string; method: string }> = [];
+  global.fetch = async (url, init) => { requests.push({ url: String(url), method: String(init?.method || "GET") }); return new Response(JSON.stringify({ ok: true, data: {} }), { status: 200, headers: { "Content-Type": "application/json" } }); };
+  try {
+    const client = new ContoraClient(); await client.lookupCnpj("61020600000100"); await client.lookupCep("68900000"); await client.lookupNfseCoverage("1600303");
+    assert.deepEqual(requests.map((item) => item.url), ["https://fiscal.contora.com.br/api/v1/utils/cnpj/61020600000100", "https://fiscal.contora.com.br/api/v1/utils/cep/68900000", "https://fiscal.contora.com.br/api/v1/utils/nfse-coverage/1600303"]);
+    assert.deepEqual(requests.map((item) => item.method), ["GET", "GET", "GET"]);
+  } finally { global.fetch = previous; }
+});
+
+test("falha externa GET não expõe token Contora", async () => {
+  env(); const previous = global.fetch;
+  global.fetch = async () => new Response(JSON.stringify({ message: "serviço indisponível" }), { status: 503, headers: { "Content-Type": "application/json" } });
+  try {
+    await assert.rejects(() => new ContoraClient().lookupCnpj("61020600000100"), (error: any) => error instanceof ContoraError && error.status === 503 && !error.message.includes("token-secreto"));
+  } finally { global.fetch = previous; }
+});
+
 test("envia service.competence na posição contratada sem campos alternativos", async () => {
   env(); const previous = global.fetch; let body: any;
   global.fetch = async (_url, init) => { body = JSON.parse(String(init?.body)); return new Response(JSON.stringify({ ok: true, data: { id: "doc" } }), { status: 201, headers: { "Content-Type": "application/json" } }); };
