@@ -87,3 +87,33 @@ export const fiscalProfileSchema = z.object({
   cnae: digits(7),
   homologationAuthorized: z.literal(true), responsibleConfirmed: z.literal(true),
 });
+
+const optionalDraftText = (max: number) => z.string().max(max).optional().default("");
+
+export const fiscalProfileDraftSchema = z.object({
+  companyCnpj: z.string().min(14),
+  legalName: optionalDraftText(200), tradeName: optionalDraftText(150),
+  taxRegime: optionalDraftText(30), municipalRegistration: optionalDraftText(40), cnae: optionalDraftText(7),
+  street: optionalDraftText(200), number: optionalDraftText(30), complement: optionalDraftText(100), district: optionalDraftText(100),
+  city: optionalDraftText(100), state: optionalDraftText(2), postalCode: optionalDraftText(8), cityCode: optionalDraftText(7),
+});
+
+export const confirmedFiscalProfileFields = ["taxRegime", "municipalRegistration", "city", "state", "cityCode", "cnae"] as const;
+
+export function fiscalProfilePendingFields(profile: any) {
+  return confirmedFiscalProfileFields.filter((field) => !String(profile?.[field] || "").trim());
+}
+
+export function fiscalDraftReviewPending(profile: any) {
+  const pending: string[] = [...fiscalProfilePendingFields(profile)];
+  if (!["street", "number", "district", "postalCode"].every((field) => String(profile?.[field] || "").trim())) pending.push("address");
+  pending.push("serviceCodes");
+  return [...new Set(pending)];
+}
+
+export function isFiscalProfileConfirmed(profile: any) {
+  return profile?.fiscalProfileStatus !== "draft"
+    && fiscalProfilePendingFields(profile).length === 0
+    && profile?.responsibleConfirmed === true
+    && profile?.homologationAuthorized === true;
+}

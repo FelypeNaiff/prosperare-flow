@@ -4,6 +4,7 @@ import { contoraClient, ContoraError, contoraTokenEnvironment } from "./contora-
 import { getFiscalConfig } from "./config";
 import { documentMode, isClearlyFictitiousCompany, isCompanyHomologationAuthorized, isSimulatedIdentifier, resolveOperationMode } from "./operation-mode";
 import { certificateOwnership, normalizeMunicipalAgreement, normalizeRejection } from "./contracts";
+import { fiscalDraftReviewPending, fiscalProfilePendingFields, isFiscalProfileConfirmed } from "./validation";
 import type { FiscalDocumentRecord, FiscalStatus, NfseDraftInput } from "./types";
 import { resolveFiscalDataMode } from "./data-mode";
 
@@ -112,16 +113,40 @@ export async function saveFiscalProfile(ctx: any, input: any) {
     integrationStatus: "configured", enabledDocuments: ["nfse"], taxRegime: input.taxRegime,
     municipalRegistration: input.municipalRegistration, city: input.city, state: input.state, cityCode: input.cityCode, cnae: input.cnae,
     homologationAuthorized: !production, productionAuthorized: production, responsibleConfirmed: true,
-    productionEnabled: production, emissionEnabled: false,
+    productionEnabled: production, emissionEnabled: false, fiscalProfileStatus: "confirmed", hasPendingFiscalDraft: false,
+    fiscalProfileDraft: FieldValue.delete(),
     confirmedBy: ctx.token.uid, confirmedAt: now(), updatedAt: now(),
   }, { merge: true });
   return getCompanyConfig(ctx.cnpj);
+}
+
+export async function saveFiscalProfileDraft(ctx: any, input: any) {
+  if (resolveFiscalDataMode() !== "official") throw new Error("O rascunho fiscal complementar é exclusivo do FLOW oficial.");
+  const draft = {
+    legalName: input.legalName || "", tradeName: input.tradeName || "", taxRegime: input.taxRegime || "",
+    municipalRegistration: input.municipalRegistration || "", cnae: input.cnae || "", street: input.street || "",
+    number: input.number || "", complement: input.complement || "", district: input.district || "", city: input.city || "",
+    state: input.state || "", postalCode: input.postalCode || "", cityCode: input.cityCode || "",
+  };
+  await configRef(ctx.cnpj).set({
+    clientId: ctx.clientId, cnpj: ctx.cnpj, provider: "CONTORA", fiscalProfileDraft: draft,
+    fiscalProfileDraftPending: fiscalDraftReviewPending(draft), hasPendingFiscalDraft: true,
+    updatedAt: now(), draftUpdatedBy: ctx.token.uid, draftUpdatedAt: now(),
+  }, { merge: true });
+  return getCompanyConfig(ctx.cnpj);
+}
+
+function assertConfirmedFiscalProfile(config: any) {
+  if (!isFiscalProfileConfirmed(config)) {
+    throw new Error(`Perfil fiscal incompleto. Confirme antes de operar na Contora: ${fiscalProfilePendingFields(config).join(", ") || "confirmações fiscais"}.`);
+  }
 }
 
 export async function syncCompany(ctx: any, body: any = {}) {
   await assertRealCompany(ctx);
   const client = ctx.client;
   const fiscalProfile: any = await getCompanyConfig(ctx.cnpj);
+  assertConfirmedFiscalProfile(fiscalProfile);
   const address = client.endereco || client.address || {};
   const taxRegimeMap: Record<string, string> = { "MEI": "mei", "SIMPLES NACIONAL": "simples", "LUCRO PRESUMIDO": "presumido", "LUCRO REAL": "real" };
   const payload: any = {
@@ -199,6 +224,7 @@ export async function listDocuments(clientId: string) {
 export async function createDraft(ctx: any, input: NfseDraftInput, body: any = {}) {
   await assertRealCompany(ctx);
   const config: any = await getCompanyConfig(ctx.cnpj);
+  assertConfirmedFiscalProfile(config);
   if (!config?.providerCompanyId || config.integrationStatus !== "active") throw new Error("Empresa ainda não foi vinculada à Contora.");
   if (config.environment !== input.environment) throw new Error("Ambiente da empresa e do documento são incompatíveis.");
   const operationMode = resolveOperationMode();
@@ -247,6 +273,7 @@ export async function performDocumentAction(ctx: any, documentId: string, action
   if (!snap.exists) throw new Error("Documento não encontrado.");
   const record: any = snap.data();
   if (record.clientId !== ctx.clientId || record.companyCnpj !== ctx.cnpj) throw new Error("Documento pertence a outra empresa.");
+  if (action === "dispatch") assertConfirmedFiscalProfile(await getCompanyConfig(ctx.cnpj));
   if (documentMode(record) !== resolveOperationMode()) throw new Error("Documento pertence a outro modo de operação fiscal.");
   if (!record.providerDocumentId) throw new Error("Documento sem identificador remoto; reconciliação manual necessária.");
   const mutating = action === "dispatch" || action === "cancel";

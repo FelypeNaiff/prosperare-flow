@@ -3,8 +3,8 @@ import { ZodError } from "zod";
 import { authenticateFiscalRequest, authorizeCompany, canAdministerFiscalIntegration, FiscalAccessError } from "@/lib/fiscal/access";
 import { contoraClient, contoraTokenEnvironment } from "@/lib/fiscal/contora-client";
 import { getFiscalConfig } from "@/lib/fiscal/config";
-import { consultMunicipalAgreement, createDraft, getCompanyConfig, isLocalFiscalSimulation, listDocuments, performDocumentAction, refreshCertificateStatus, saveCompanyConfig, saveFiscalProfile, savePilotCompany, syncCompany } from "@/lib/fiscal/service";
-import { companyConfigSchema, fiscalProfileSchema, municipalAgreementSchema, nfseDraftSchema, pilotCompanySchema } from "@/lib/fiscal/validation";
+import { consultMunicipalAgreement, createDraft, getCompanyConfig, isLocalFiscalSimulation, listDocuments, performDocumentAction, refreshCertificateStatus, saveCompanyConfig, saveFiscalProfile, saveFiscalProfileDraft, savePilotCompany, syncCompany } from "@/lib/fiscal/service";
+import { companyConfigSchema, fiscalProfileDraftSchema, fiscalProfileSchema, municipalAgreementSchema, nfseDraftSchema, pilotCompanySchema } from "@/lib/fiscal/validation";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -45,6 +45,11 @@ export async function POST(request: Request) {
       const ctx = await authorizeCompany(request, body.companyCnpj, true);
       if (!canAdministerFiscalIntegration(ctx.role)) throw new FiscalAccessError("Perfil sem permissão para autorizar homologação fiscal.");
       return json({ ok: true, data: await saveFiscalProfile(ctx, fiscalProfileSchema.parse(body)) });
+    }
+    if (action === "save-fiscal-profile-draft") {
+      const ctx = await authorizeCompany(request, body.companyCnpj, true);
+      if (!canAdministerFiscalIntegration(ctx.role)) throw new FiscalAccessError("Perfil sem permissão para preparar o rascunho fiscal.");
+      return json({ ok: true, data: await saveFiscalProfileDraft(ctx, fiscalProfileDraftSchema.parse(body)) });
     }
     const ctx = await authorizeCompany(request, body.companyCnpj, true);
     const administrative = ["test-connection", "configure", "sync-company", "refresh-certificate", "consult-municipal-agreement"];
