@@ -47,6 +47,7 @@ import {
 } from "@/firebase"
 import { collection, query, orderBy, doc, writeBatch, type WriteBatch } from "firebase/firestore"
 import { cn } from "@/lib/utils"
+import { buildAssigneeFilterOptions, buildAssignmentOptions, matchesAssigneeReference, resolveAssigneeName } from "@/lib/assignees"
 import { ProcessDetailsDrawer } from "@/components/processes/process-details-drawer"
 import { CreateProcessModal } from "@/components/processes/create-process-modal"
 import { format, parseISO, addMonths, subMonths, startOfMonth, isValid } from "date-fns"
@@ -180,6 +181,8 @@ export default function ProcessosPage() {
 
   const usersQuery = useMemoFirebase(() => collection(firestore, "users"), [firestore])
   const { data: team = [] } = useCollection(usersQuery)
+  const assignmentOptions = useMemo(() => buildAssignmentOptions(team), [team])
+  const assigneeFilterOptions = useMemo(() => buildAssigneeFilterOptions(team, (rawProcesses || []).flatMap((process: any) => [process.responsavelId, process.auxiliarId])), [team, rawProcesses])
 
   const getSelectedProcesses = () => {
     if (selectedIds.length === 0) return []
@@ -221,6 +224,10 @@ export default function ProcessosPage() {
 
   const handleBatchAssign = async () => {
     if (!batchAssignee) return
+    if (batchAssignee !== "Geral" && !assignmentOptions.some((option) => option.id === batchAssignee)) {
+      toast({ title: "Responsável indisponível", description: "Selecione um usuário ativo do cadastro oficial.", variant: "destructive" })
+      return
+    }
     const selected = getSelectedProcesses()
     if (!selected || selected.length === 0) return
     setIsBatchUpdating(true);
@@ -326,7 +333,7 @@ export default function ProcessosPage() {
         if (!hasAccess) return false
       }
 
-      const matchesAssignee = filtroResponsavel === "todas" ? true : (p.responsavelId === filtroResponsavel || p.auxiliarId === filtroResponsavel)
+      const matchesAssignee = filtroResponsavel === "todas" ? true : (matchesAssigneeReference(p.responsavelId, filtroResponsavel) || matchesAssigneeReference(p.auxiliarId, filtroResponsavel))
       const matchesDept = filtroDepartamento === "todos" || 
         (p.departamento && String(p.departamento).toLowerCase().trim().includes(filtroDepartamento.toLowerCase().trim()))
       const matchesStatus = filtroStatus === "todos" ? true : p.situacao === filtroStatus
@@ -341,17 +348,6 @@ export default function ProcessosPage() {
       return matchesAssignee && matchesDept && matchesStatus && matchesCardStatus
     })
   }, [rawProcesses, userData, selectedCompetence, searchTerm, clients, filtroResponsavel, filtroDepartamento, filtroStatus, activeStatusCard])
-
-  const uniqueAssignees = useMemo(() => {
-    const list = new Set<string>()
-    ;(rawProcesses || []).forEach(p => {
-      if (p.responsavelId && p.responsavelId !== "Geral") list.add(p.responsavelId)
-      if (p.auxiliarId && p.auxiliarId !== "Nenhum") list.add(p.auxiliarId)
-    })
-    return Array.from(list)
-      .map(id => ({ id: String(id), name: String(id) }))
-      .sort((a, b) => a.name.localeCompare(b.name))
-  }, [rawProcesses])
 
   const uniqueDepartments = [
     "PESSOAL",
@@ -481,7 +477,7 @@ export default function ProcessosPage() {
         >
           Todos
         </Button>
-        {uniqueAssignees.map(assignee => (
+        {assigneeFilterOptions.map(assignee => (
           <Button 
             key={assignee.id}
             variant="outline"
@@ -493,7 +489,7 @@ export default function ProcessosPage() {
                 : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-slate-600"
             )}
           >
-            {assignee.name}
+            {assignee.label}
           </Button>
         ))}
       </div>
@@ -727,9 +723,9 @@ export default function ProcessosPage() {
                       <TableCell className="py-5">
                         <div className="flex -space-x-2">
                           {Array.from(group.responsibles).slice(0, 3).map((resp: any) => (
-                            <Avatar key={resp} className="h-6 w-6 border-2 border-white">
+                            <Avatar key={resp} className="h-6 w-6 border-2 border-white" title={resolveAssigneeName(resp, team)}>
                               <AvatarFallback className="bg-slate-100 text-slate-600 text-[9px] font-medium uppercase">
-                                {String(resp).charAt(0)}
+                                {resolveAssigneeName(resp, team).charAt(0)}
                               </AvatarFallback>
                             </Avatar>
                           ))}
@@ -843,16 +839,16 @@ export default function ProcessosPage() {
                                       <TableCell className="py-3">
                                         <div className="flex items-center -space-x-2">
                                           {p.responsavelId && p.responsavelId !== "Geral" && (
-                                            <Avatar className="h-6 w-6 border-2 border-white relative z-10" title={`Responsável: ${p.responsavelId}`}>
+                                            <Avatar className="h-6 w-6 border-2 border-white relative z-10" title={`Responsável: ${resolveAssigneeName(p.responsavelId, team)}`}>
                                               <AvatarFallback className="bg-slate-100 text-slate-600 text-[9px] font-medium uppercase">
-                                                {String(p.responsavelId).charAt(0)}
+                                                {resolveAssigneeName(p.responsavelId, team).charAt(0)}
                                               </AvatarFallback>
                                             </Avatar>
                                           )}
                                           {p.auxiliarId && p.auxiliarId !== "Nenhum" && (
-                                            <Avatar className="h-5 w-5 border-2 border-white relative z-0 opacity-90 grayscale-[20%]" title={`Auxiliar: ${p.auxiliarId}`}>
+                                            <Avatar className="h-5 w-5 border-2 border-white relative z-0 opacity-90 grayscale-[20%]" title={`Auxiliar: ${resolveAssigneeName(p.auxiliarId, team)}`}>
                                               <AvatarFallback className="bg-slate-50 text-slate-500 text-[8px] font-medium uppercase">
-                                                {String(p.auxiliarId).charAt(0)}
+                                                {resolveAssigneeName(p.auxiliarId, team).charAt(0)}
                                               </AvatarFallback>
                                             </Avatar>
                                           )}
@@ -924,8 +920,8 @@ export default function ProcessosPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="Geral" className="text-xs font-medium">Geral</SelectItem>
-                {team?.map((u: any) => (
-                  <SelectItem key={u.id} value={u.fullName} className="text-xs font-medium">{u.fullName}</SelectItem>
+                {assignmentOptions.map((option) => (
+                  <SelectItem key={option.id} value={option.id} className="text-xs font-medium">{option.label}</SelectItem>
                 ))}
               </SelectContent>
             </Select>

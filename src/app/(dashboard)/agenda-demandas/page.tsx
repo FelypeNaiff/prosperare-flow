@@ -17,6 +17,7 @@ import { format, parseISO, startOfMonth, endOfMonth, eachDayOfInterval, startOfW
 import { ptBR } from "date-fns/locale"
 import { cn } from "@/lib/utils"
 import { TicketDetailsDrawer } from "@/components/atendimentos/ticket-details-drawer"
+import { buildAssigneeFilterOptions, matchesAssigneeReference, resolveAssigneeName } from "@/lib/assignees"
 
 export default function AgendaDemandasPage() {
   const firestore = useFirestore()
@@ -56,11 +57,12 @@ export default function AgendaDemandasPage() {
 
       const matchesSearch = t.clientName?.toLowerCase().includes(searchTerm.toLowerCase()) || 
                             t.title?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                            resolveAssigneeName(t.responsibleId, team).toLowerCase().includes(searchTerm.toLowerCase()) ||
                             t.responsibleName?.toLowerCase().includes(searchTerm.toLowerCase())
 
       if (searchTerm && !matchesSearch) return
       
-      if (filtroResponsavel !== "todas" && t.responsibleId !== filtroResponsavel) return
+      if (filtroResponsavel !== "todas" && !matchesAssigneeReference(t.responsibleId, filtroResponsavel)) return
 
       const dDate = startOfDay(parseISO(t.dueDate))
       const isLate = isBefore(dDate, today)
@@ -82,15 +84,11 @@ export default function AgendaDemandasPage() {
     })
 
     return list.sort((a, b) => a.parsedDate.getTime() - b.parsedDate.getTime())
-  }, [rawTasks, selectedUser, searchTerm, filtroResponsavel, filtroPrazo])
+  }, [rawTasks, selectedUser, searchTerm, filtroResponsavel, filtroPrazo, team])
 
-  const uniqueAssignees = Array.from(new Set((rawTasks || []).filter((t:any) => t.status !== 'concluido' && (!t.restrita || t.criadorId === selectedUser?.id) && !!t.dueDate).map((t: any) => t.responsibleId)))
-    .map(id => {
-      const ticket = (rawTasks || []).find((t: any) => t.responsibleId === id)
-      return { id, name: ticket?.responsibleName }
-    })
-    .filter(a => a.id && a.name)
-    .sort((a, b) => a.name!.localeCompare(b.name!))
+  const uniqueAssignees = useMemo(() => buildAssigneeFilterOptions(team, (rawTasks || [])
+    .filter((task: any) => task.status !== 'concluido' && (!task.restrita || task.criadorId === selectedUser?.id) && !!task.dueDate)
+    .map((task: any) => task.responsibleId)), [team, rawTasks, selectedUser])
 
   // Calendar Math
   const monthStart = startOfMonth(currentDate)
@@ -196,7 +194,7 @@ export default function AgendaDemandasPage() {
               filtroResponsavel === assignee.id ? "bg-[#2574A9] text-white hover:bg-[#2574A9]/90 border-[#2574A9]" : "bg-white text-[#98A7AA] hover:bg-gray-50"
             )}
           >
-            {assignee.name?.split(' ')[0]}
+            {assignee.label}
           </Button>
         ))}
       </div>

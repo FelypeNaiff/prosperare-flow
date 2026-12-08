@@ -26,6 +26,7 @@ import { Layers, Building2, Calendar, Save, Loader2, User } from "lucide-react"
 import { format, parse, addMonths, lastDayOfMonth, setDate } from "date-fns"
 import { MultiClientSearchSelect } from "@/components/clients/multi-client-search-select"
 import { getProcessDocumentId } from "@/lib/process-generation"
+import { buildAssignmentOptions } from "@/lib/assignees"
 
 const getCompetenceKey = (value: any) => {
   if (!value) return ""
@@ -47,6 +48,7 @@ export function CreateProcessModal({ open, onOpenChange }: { open: boolean, onOp
 
   const usersQuery = useMemoFirebase(() => collection(firestore, "users"), [firestore])
   const { data: team = [] } = useCollection(usersQuery)
+  const assignmentOptions = buildAssignmentOptions(team)
 
   const processesQuery = useMemoFirebase(() => collection(firestore, "processes"), [firestore])
   const { data: existingProcesses = [] } = useCollection(processesQuery)
@@ -153,6 +155,9 @@ export function CreateProcessModal({ open, onOpenChange }: { open: boolean, onOp
           const finalResponsible = formData.responsavelId === "Padrao"
             ? (model.responsavelPadraoId !== "Geral" ? model.responsavelPadraoId : (client.accountingContactUserId || "Geral"))
             : formData.responsavelId
+          if (finalResponsible !== "Geral" && !assignmentOptions.some((option) => option.id === finalResponsible)) {
+            throw new Error("O responsável padrão não é um usuário ativo do cadastro oficial.")
+          }
 
           transaction.set(processRef, {
             id: processRef.id,
@@ -254,8 +259,8 @@ export function CreateProcessModal({ open, onOpenChange }: { open: boolean, onOp
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="Padrao" className="font-bold">USAR PADRÃO DO MODELO/CLIENTE</SelectItem>
-                    {team?.map(u => (
-                      <SelectItem key={u.id} value={u.fullName} className="text-xs font-bold uppercase">{u.fullName}</SelectItem>
+                    {assignmentOptions.map((option) => (
+                      <SelectItem key={option.id} value={option.id} className="text-xs font-bold uppercase">{option.label}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>

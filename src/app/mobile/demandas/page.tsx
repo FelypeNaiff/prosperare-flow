@@ -23,6 +23,7 @@ import { toast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
 import { TicketDetailsDrawer } from "@/components/atendimentos/ticket-details-drawer"
 import { buildTaskAssignmentNotificationKey, createAppNotification } from "@/lib/notifications"
+import { buildAssigneeFilterOptions, buildAssignmentOptions, matchesAssigneeReference, resolveAssigneeName } from "@/lib/assignees"
 
 export default function MobileDemandasPage() {
   const firestore = useFirestore()
@@ -40,6 +41,7 @@ export default function MobileDemandasPage() {
 
   const usersQuery = useMemoFirebase(() => userLoaded ? collection(firestore, "users") : null, [firestore, userLoaded])
   const { data: team = [] } = useCollection(usersQuery)
+  const assignmentOptions = useMemo(() => buildAssignmentOptions(team), [team])
 
   const templatesQuery = useMemoFirebase(() => userLoaded ? collection(firestore, "processoModelos") : null, [firestore, userLoaded])
   const { data: templates = [] } = useCollection(templatesQuery)
@@ -47,11 +49,7 @@ export default function MobileDemandasPage() {
   // Responsáveis únicos (apenas tickets visíveis)
   const uniqueAssignees = useMemo(() => {
      const rawMemos = (rawTasks || []).filter((t:any) => t.status !== 'concluido' && (!t.restrita || t.criadorId === selectedUser?.id))
-     const uniqueIds = Array.from(new Set(rawMemos.map((t: any) => t.responsibleId)))
-     return uniqueIds.map(id => {
-       const user = (team||[]).find(u=>u.id === id) || rawMemos.find((t:any)=>t.responsibleId === id)
-       return { id, name: user?.fullName || user?.responsibleName || "Indefinido" }
-     })
+     return buildAssigneeFilterOptions(team, rawMemos.map((task: any) => task.responsibleId))
   }, [rawTasks, selectedUser, team])
 
   const tickets = useMemo(() => {
@@ -62,7 +60,7 @@ export default function MobileDemandasPage() {
       if (t.restrita && t.criadorId !== selectedUser?.id) return false
       
       // Filtros de UI
-      if (filtroResponsavel !== "Todas" && t.responsibleId !== filtroResponsavel) return false
+      if (filtroResponsavel !== "Todas" && !matchesAssigneeReference(t.responsibleId, filtroResponsavel)) return false
 
       const todayStr = new Date().getFullYear() + '-' + String(new Date().getMonth() + 1).padStart(2, '0') + '-' + String(new Date().getDate()).padStart(2, '0')
       if (filtroPrazo === 'Vencidos') {
@@ -91,6 +89,10 @@ export default function MobileDemandasPage() {
   const handleCreateTicket = () => {
     if (!newTicket.clientId || !newTicket.responsibleId || (!newTicket.templateId && !newTicket.title)) {
       toast({ title: "Erro", description: "Preencha os campos obrigatórios.", variant: "destructive" })
+      return
+    }
+    if (!assignmentOptions.some((option) => option.id === newTicket.responsibleId)) {
+      toast({ title: "Responsável indisponível", description: "Selecione um usuário ativo do cadastro oficial.", variant: "destructive" })
       return
     }
 
@@ -172,7 +174,7 @@ export default function MobileDemandasPage() {
         >
           <option value="Todas">TODOS (RESP.)</option>
           {(uniqueAssignees || []).map((u: any) => (
-             <option key={u.id} value={u.id}>{u.name.split(' ')[0]}</option>
+             <option key={u.id} value={u.id}>{u.label}</option>
           ))}
         </select>
       </div>
@@ -206,7 +208,7 @@ export default function MobileDemandasPage() {
                      <div className="flex flex-wrap items-center gap-2 mt-1">
                         <span className="bg-[#F4F5F7] text-[#5E6C84] px-2 py-0.5 rounded-full text-[9px] font-black uppercase flex items-center gap-1 border border-[#D2D7DB]/50">
                            <User className="h-3 w-3" />
-                           {ticket.responsibleName?.split(' ')[0]}
+                           {resolveAssigneeName(ticket.responsibleId, team)}
                         </span>
                         {ticket.status === 'em_andamento' && (
                           <span className="bg-amber-100/50 text-amber-700 px-2 py-0.5 rounded-full text-[9px] font-black uppercase flex items-center gap-1 border border-amber-200">
@@ -275,8 +277,8 @@ export default function MobileDemandasPage() {
                       <SelectValue placeholder="Delegar para..." />
                     </SelectTrigger>
                     <SelectContent className="max-h-[300px]">
-                      {(team || []).map(u => (
-                        <SelectItem key={u.id} value={u.id} className="text-xs py-3">{u.fullName}</SelectItem>
+                      {assignmentOptions.map((option) => (
+                        <SelectItem key={option.id} value={option.id} className="text-xs py-3">{option.label}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
