@@ -47,7 +47,7 @@ import {
 } from "@/firebase"
 import { collection, query, orderBy, doc, writeBatch, type WriteBatch } from "firebase/firestore"
 import { cn } from "@/lib/utils"
-import { buildAssigneeFilterOptions, buildAssignmentOptions, matchesAssigneeReference, resolveAssigneeName } from "@/lib/assignees"
+import { buildAssigneeFilterOptions, buildAssignmentOptions, canUserAccessProcess, matchesAssigneeReference, resolveAssigneeName } from "@/lib/assignees"
 import { ProcessDetailsDrawer } from "@/components/processes/process-details-drawer"
 import { CreateProcessModal } from "@/components/processes/create-process-modal"
 import { format, parseISO, addMonths, subMonths, startOfMonth, isValid } from "date-fns"
@@ -328,10 +328,7 @@ export default function ProcessosPage() {
 
       if (!matchesSearch) return false
 
-      if (userData.profile !== 'ADMINISTRADOR' && userData.profile !== 'SÓCIO') {
-        const hasAccess = p.responsavelId === userData.fullName || p.responsavelId === userData.id || p.auxiliarId === userData.fullName || p.auxiliarId === userData.id || p.responsavelId === "Geral"
-        if (!hasAccess) return false
-      }
+      if (!canUserAccessProcess(p, userData)) return false
 
       const matchesAssignee = filtroResponsavel === "todas" ? true : (matchesAssigneeReference(p.responsavelId, filtroResponsavel) || matchesAssigneeReference(p.auxiliarId, filtroResponsavel))
       const matchesDept = filtroDepartamento === "todos" || 

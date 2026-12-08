@@ -8,6 +8,11 @@ export type DirectoryUser = {
   role?: unknown;
 };
 
+type ProcessAccessRecord = {
+  responsavelId?: unknown;
+  auxiliarId?: unknown;
+};
+
 export type AssigneeOption = {
   id: string;
   name: string;
@@ -90,4 +95,17 @@ export function matchesAssigneeReference(reference: unknown, optionId: string) {
 export function resolveAssigneeName(reference: unknown, users: DirectoryUser[] | null | undefined) {
   const value = String(reference || "").trim();
   return userName(directoryUsers(users).get(value) || { fullName: value || "Não atribuído" });
+}
+
+export function canUserAccessProcess(process: ProcessAccessRecord, user: DirectoryUser | null | undefined) {
+  if (!user) return false;
+
+  const profile = String(user.profile || user.role || "").trim().toUpperCase();
+  if (profile === "ADMINISTRADOR" || profile === "SÓCIO") return true;
+  if (!isAssignableUser(user)) return false;
+
+  const userId = String(user.id || "").trim();
+  return process.responsavelId === "Geral"
+    || String(process.responsavelId || "").trim() === userId
+    || String(process.auxiliarId || "").trim() === userId;
 }

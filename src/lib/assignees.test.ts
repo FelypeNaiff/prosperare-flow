@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildAssigneeFilterOptions, buildAssignmentOptions, isAssignableUser, matchesAssigneeReference, resolveAssigneeName } from "./assignees";
+import { buildAssigneeFilterOptions, buildAssignmentOptions, canUserAccessProcess, isAssignableUser, matchesAssigneeReference, resolveAssigneeName } from "./assignees";
 
 const users = [
   { id: "u1", fullName: "CHARLES PEREIRA", email: "charles.1@teste.local", status: "ATIVO", profile: "ASSISTENTE" },
@@ -55,4 +55,22 @@ test("Processos e Demandas produzem opções idênticas a partir de users", () =
   const processOptions = buildAssignmentOptions(users);
   const demandOptions = buildAssignmentOptions(users);
   assert.deepEqual(processOptions, demandOptions);
+});
+
+test("autorização por UID não concede acesso entre usuários homônimos", () => {
+  assert.equal(canUserAccessProcess({ responsavelId: "u1" }, users[0]), true);
+  assert.equal(canUserAccessProcess({ responsavelId: "u1" }, users[1]), false);
+  assert.equal(canUserAccessProcess({ auxiliarId: "u2" }, users[0]), false);
+});
+
+test("nome legado não autoriza automaticamente nenhum usuário homônimo", () => {
+  const legacyProcess = { responsavelId: "CHARLES PEREIRA" };
+  assert.equal(canUserAccessProcess(legacyProcess, users[0]), false);
+  assert.equal(canUserAccessProcess(legacyProcess, users[1]), false);
+  assert.equal(canUserAccessProcess(legacyProcess, { ...users[0], profile: "ADMINISTRADOR" }), true);
+});
+
+test("usuário inativo não acessa processo por UID", () => {
+  assert.equal(canUserAccessProcess({ responsavelId: "u3" }, users[2]), false);
+  assert.equal(canUserAccessProcess({ responsavelId: "Geral" }, users[2]), false);
 });
