@@ -28,6 +28,7 @@ import { cn } from "@/lib/utils"
 import { toast } from "@/hooks/use-toast"
 import { Separator } from "@/components/ui/separator"
 import { buildTaskAssignmentNotificationKey, createAppNotification } from "@/lib/notifications"
+import { buildAssignmentOptions, resolveAssigneeName } from "@/lib/assignees"
 import { 
   useFirestore, 
   updateDocumentNonBlocking, 
@@ -64,6 +65,7 @@ export function TicketDetailsDrawer({ open, onOpenChange, ticket, clients, team,
   const [showMentions, setShowMentions] = useState(false)
   const [mentionSearch, setMentionSearch] = useState("")
   const [mentionStart, setMentionStart] = useState(-1)
+  const assignmentOptions = buildAssignmentOptions(team || [])
 
   const commentsQuery = useMemoFirebase(() => 
     ticket?.id ? query(collection(firestore, "tasks", ticket.id, "comments"), orderBy("createdAt", "asc")) : null, 
@@ -88,6 +90,10 @@ export function TicketDetailsDrawer({ open, onOpenChange, ticket, clients, team,
   if (!ticket) return null
 
   const handleSaveChanges = async () => {
+    if (localData.responsibleId !== ticket.responsibleId && !assignmentOptions.some((option) => option.id === localData.responsibleId)) {
+      toast({ title: "Responsável indisponível", description: "Selecione um usuário ativo do cadastro oficial.", variant: "destructive" })
+      return
+    }
     setIsSaving(true)
     try {
       const updates: any = {
@@ -337,8 +343,9 @@ export function TicketDetailsDrawer({ open, onOpenChange, ticket, clients, team,
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {(team || []).map((t: any) => (
-                        <SelectItem key={t.id} value={t.id} className="text-xs uppercase">{t.fullName}</SelectItem>
+                      {localData.responsibleId && !assignmentOptions.some((option) => option.id === localData.responsibleId) && <SelectItem value={localData.responsibleId} disabled className="text-xs uppercase">{resolveAssigneeName(localData.responsibleId, team || [])} — histórico</SelectItem>}
+                      {assignmentOptions.map((option) => (
+                        <SelectItem key={option.id} value={option.id} className="text-xs uppercase">{option.label}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>

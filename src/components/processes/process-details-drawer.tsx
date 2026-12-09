@@ -45,6 +45,7 @@ import { Input } from "@/components/ui/input"
 import { useFirestore, useCollection, useMemoFirebase, useUser } from "@/firebase"
 import { arrayUnion, collection, doc, writeBatch, type WriteBatch } from "firebase/firestore"
 import { cn } from "@/lib/utils"
+import { buildAssignmentOptions, resolveAssigneeName } from "@/lib/assignees"
 import { Label } from "@/components/ui/label"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Switch } from "@/components/ui/switch"
@@ -71,6 +72,7 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
   
   const usersQuery = useMemoFirebase(() => collection(firestore, "users"), [firestore])
   const { data: team = [] } = useCollection(usersQuery)
+  const assignmentOptions = buildAssignmentOptions(team)
 
   useEffect(() => {
     if (process) {
@@ -128,7 +130,7 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
     addAuditEntry(batch, `CAMPO_${field.toUpperCase()}_ALTERADO`, previousValue, value, occurredAt)
 
     if (field === 'responsavelId' || field === 'auxiliarId') {
-      const selectedUser = team?.find(u => u.fullName === value)
+      const selectedUser = team?.find(u => u.id === value)
       if (selectedUser?.id) {
         addNotification(
           batch,
@@ -357,8 +359,9 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="Geral" className="text-[10px] font-bold">GERAL</SelectItem>
-                        {team?.map(u => (
-                          <SelectItem key={u.id} value={u.fullName} className="text-[10px] font-bold uppercase">{u.fullName}</SelectItem>
+                        {localProcess.responsavelId && localProcess.responsavelId !== "Geral" && !assignmentOptions.some((option) => option.id === localProcess.responsavelId) && <SelectItem value={localProcess.responsavelId} disabled className="text-[10px] font-bold uppercase">{resolveAssigneeName(localProcess.responsavelId, team)} — histórico</SelectItem>}
+                        {assignmentOptions.map((option) => (
+                          <SelectItem key={option.id} value={option.id} className="text-[10px] font-bold uppercase">{option.label}</SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
@@ -377,8 +380,9 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="Nenhum" className="text-[10px] font-bold">NENHUM</SelectItem>
-                        {team?.map(u => (
-                          <SelectItem key={u.id} value={u.fullName} className="text-[10px] font-bold uppercase">{u.fullName}</SelectItem>
+                        {localProcess.auxiliarId && localProcess.auxiliarId !== "Nenhum" && !assignmentOptions.some((option) => option.id === localProcess.auxiliarId) && <SelectItem value={localProcess.auxiliarId} disabled className="text-[10px] font-bold uppercase">{resolveAssigneeName(localProcess.auxiliarId, team)} — histórico</SelectItem>}
+                        {assignmentOptions.map((option) => (
+                          <SelectItem key={option.id} value={option.id} className="text-[10px] font-bold uppercase">{option.label}</SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
