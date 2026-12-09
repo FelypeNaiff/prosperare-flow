@@ -203,6 +203,7 @@ export default function ContasAReceberPage() {
       id: auditId,
       module: "receivables",
       action,
+      actorId: user?.uid || null,
       actorName: user?.displayName || user?.email || "Operador",
       actorEmail: user?.email || null,
       createdAt: new Date().toISOString(),

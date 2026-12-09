@@ -28,6 +28,8 @@ import { ResponsiveContainer, ComposedChart, CartesianGrid, XAxis, YAxis, Toolti
 export default function DashboardPage() {
   const firestore = useFirestore()
   const { userData, userLoaded } = useUser()
+  const authenticatedRole = String(userData?.profile || userData?.role || "").toUpperCase()
+  const canReadFinancials = ["ADMINISTRADOR", "SÓCIO", "CONTADOR/GESTOR"].includes(authenticatedRole)
   
   // Conexão com Coleções Reais
   const clientsQuery = useMemoFirebase(() => 
@@ -40,8 +42,8 @@ export default function DashboardPage() {
   const { data: processes } = useCollection(processesQuery)
 
   const receivablesQuery = useMemoFirebase(() => 
-    userLoaded ? collection(firestore, "receivables") : null, 
-    [firestore, userLoaded]
+    userLoaded && canReadFinancials ? collection(firestore, "receivables") : null,
+    [firestore, userLoaded, canReadFinancials]
   )
   const { data: receivables } = useCollection(receivablesQuery)
 

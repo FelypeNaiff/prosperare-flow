@@ -21,16 +21,19 @@ O Firestore somente reconhece `request.auth.uid`. A identidade operacional armaz
 | --- | --- | --- | --- | --- |
 | `users` | leitura e gestão | leitura da equipe | próprio documento | não limitado pelas regras |
 | `accessProfiles` | leitura e gestão | leitura | negado | não limitado |
-| `clients` | CRUD | CRUD operacional | somente CNPJ em `cnpj`/`allowedCnpjs` | não limitado |
-| `processes` | CRUD | leitura por UID/Geral; criação e atualização com responsáveis ativos; sem exclusão | negado | não limitado |
-| `processAuditLogs` | leitura/criação | leitura/criação vinculada a processo visível | negado | não limitado |
-| `tasks` | CRUD | demanda pública ou UID criador/responsável; criação com UID ativo | somente demanda `PORTAL_CLIENTE` da empresa vinculada | não limitado |
+| `clients` | CRUD | leitura/criação/edição; exclusão apenas por Supervisor | somente CNPJ em `cnpj`/`allowedCnpjs` | não limitado |
+| `processes` | CRUD | leitura por UID/Geral; criação para cliente existente; edição sem trocar empresa/origem; transferência apenas por Supervisor ou Contador/Gestor; sem exclusão | negado | não limitado |
+| `processAuditLogs` | leitura/criação | cria somente para processo visível, com `actorId` igual ao UID autenticado; imutável | negado | não limitado |
+| `tasks` | CRUD | demanda pública ou UID criador/responsável; empresa/criador/origem imutáveis; transferência apenas por Supervisor ou Contador/Gestor | somente demanda `PORTAL_CLIENTE` da empresa vinculada | não limitado |
 | `tasks/*/comments` | CRUD | leitura em tarefa visível; cria com próprio UID | conforme tarefa visível | não limitado |
-| `taskAuditLogs` | leitura/criação | leitura/criação | negado | não limitado |
+| `taskAuditLogs` | leitura/criação | cria somente para demanda visível, com `actorId` igual ao UID autenticado; imutável | negado | não limitado |
 | `funcionarios` | CRUD | CRUD operacional | leitura por CNPJ vinculado | não limitado |
-| `clientAccesses` | CRUD | CRUD operacional | negado | não limitado |
+| `clientAccesses` | CRUD | somente Supervisor ou Contador/Gestor | negado | não limitado |
 | `notifications` | CRUD | CRUD operacional | próprio UID | não limitado |
-| Operacionais inventariadas | CRUD | CRUD operacional | negado | não limitado |
+| `contracts`, `payables`, `receivables` | CRUD | somente Contador/Gestor | negado | não limitado |
+| `financeAuditLogs` | leitura/criação imutável | somente Contador/Gestor, com UID autenticado | negado | não limitado |
+| `obligation_groups`, `officeSettings`, `settings` | CRUD | somente Supervisor ou Contador/Gestor | negado | não limitado |
+| Demais operacionais inventariadas | CRUD | CRUD operacional | negado | não limitado |
 | Coleções fiscais Contora | negado no SDK cliente | negado | negado | rotas server-side autorizadas |
 | Coleções desconhecidas | negado | negado | negado | não limitado |
 
@@ -49,7 +52,7 @@ Coleções operacionais inventariadas: `alvaras`, `analisesFiscais`, `certidoes`
 
 ## Validação local
 
-- 16 testes de regras executados contra o Firestore Emulator com SDK cliente e dados fictícios.
+- 24 testes de regras executados contra o Firestore Emulator com SDK cliente e dados fictícios.
 - 68 testes unitários existentes aprovados.
 - TypeScript, build Next.js e `git diff --check` aprovados.
 - Nenhuma regra foi publicada e nenhum dado oficial foi lido ou alterado pelos testes.
@@ -80,3 +83,7 @@ As rotas fiscais usam `firebase-admin` no servidor e não são submetidas às re
 - Clientes multiempresa legados precisam receber listas escalares revisadas; mapas em `empresasVinculadas` não são adequados para autorização em regras.
 - Coleções operacionais sem vínculo empresarial explícito continuam disponíveis para todos os funcionários ativos. Segregação interna adicional exige adicionar `companyId`/departamento aos documentos e às consultas.
 - Exclusão da identidade operacional baseada em `localStorage` requer evolução posterior da experiência de seleção; ela deixou de ser fonte de autorização, mas ainda influencia apresentação.
+- As permissões editáveis de `accessProfiles` não podem ser consultadas por nome dentro das regras, e o documento `users/{uid}` não possui `accessProfileId` nem permissões efetivas materializadas. As regras aplicam somente os perfis padrão comprovados no código. Para customização segura, é necessário gravar um identificador estável de perfil ou claims/permissões no usuário autenticado.
+- O FLOW ainda permite selecionar uma identidade operacional em `localStorage` diferente da conta Firebase autenticada. As regras sempre aplicam o UID autenticado; enquanto houver contas Firebase compartilhadas, não existe isolamento comprovável entre os colaboradores que compartilham essa conta.
+- Os documentos operacionais e financeiros não possuem vínculo de escritório/tenant uniforme. Por isso, foi possível bloquear clientes entre si e preservar `clienteId` em processos/demandas, mas não segmentar funcionários por empresa sem decisão de negócio e migração de dados.
+- Os registros de auditoria agora são imutáveis e exigem o UID autenticado, porém nem toda mutação antiga cria obrigatoriamente um log na mesma operação. Garantia de auditoria atômica exige IDs determinísticos ou uma rota server-side que escreva dado e log em conjunto.
