@@ -37,6 +37,7 @@ import {
   useUser
 } from "@/firebase"
 import { collection, doc, writeBatch } from "firebase/firestore"
+import { visibleTasksQuery } from "@/lib/firestore-visibility"
 import {
   Dialog,
   DialogContent,
@@ -69,7 +70,7 @@ import {
 
 export default function AtendimentosPage() {
   const firestore = useFirestore()
-  const { userLoaded, selectedUser } = useUser()
+  const { user, userData, userLoaded, selectedUser } = useUser()
   const [searchTerm, setSearchTerm] = useState("")
   const [isNewTicketOpen, setIsNewTicketOpen] = useState(false)
   const [filtroResponsavel, setFiltroResponsavel] = useState("todas")
@@ -89,10 +90,7 @@ export default function AtendimentosPage() {
     }
   }
 
-  const tasksQuery = useMemoFirebase(() => 
-    userLoaded ? collection(firestore, "tasks") : null, 
-    [firestore, userLoaded]
-  )
+  const tasksQuery = useMemoFirebase(() => userLoaded ? visibleTasksQuery(firestore, userData) : null, [firestore, userData, userLoaded])
   const { data: rawTickets, isLoading: loadingTickets } = useCollection(tasksQuery)
   const tickets = (rawTickets || []).filter((t: any) => ['novo', 'aberto', 'atendimento', 'pendente', 'em_andamento', 'concluido'].includes(t.status) || !t.status)
 
@@ -155,7 +153,7 @@ export default function AtendimentosPage() {
       dueDate: newTicket.dueDate || null,
       status: 'novo',
       restrita: newTicket.isRestricted,
-      criadorId: selectedUser?.id || "",
+      criadorId: user?.uid || "",
       createdAt,
       updatedAt: createdAt
     }

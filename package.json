@@ -12,6 +12,7 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test:fiscal": "tsx --test src/lib/fiscal/*.test.ts",
+    "test:firestore-rules": "firebase emulators:exec --only firestore --project demo-prosperare-flow \"tsx --test tests/firestore.rules.test.ts\"",
     "firebase:emulators": "firebase emulators:start --project demo-prosperare-flow",
     "firebase:seed": "dotenv -e .env.emulator -- tsx scripts/seed-firebase-emulator.ts",
     "firebase:verify": "dotenv -e .env.emulator -- tsx scripts/verify-firebase-emulator.ts",
@@ -72,6 +73,7 @@
     "zod": "^3.24.2"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^4.0.1",
     "@types/node": "^20",
     "@types/react": "^19.2.1",
     "@types/react-dom": "^19.2.1",

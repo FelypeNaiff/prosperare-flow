@@ -24,7 +24,8 @@ import {
   useMemoFirebase, 
   setDocumentNonBlocking, 
   deleteDocumentNonBlocking,
-  useDoc
+  useDoc,
+  useUser
 } from "@/firebase"
 import { collection, query, where, doc, getDocs } from "firebase/firestore"
 import { format, parseISO, differenceInDays, isBefore, isValid } from "date-fns"
@@ -39,6 +40,7 @@ import {
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { visibleProcessesQuery } from "@/lib/firestore-visibility"
 
 interface LicensesTabProps {
   clientId: string;
@@ -46,6 +48,7 @@ interface LicensesTabProps {
 
 export function LicensesTab({ clientId }: LicensesTabProps) {
   const firestore = useFirestore()
+  const { userData } = useUser()
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   
@@ -113,12 +116,12 @@ export function LicensesTab({ clientId }: LicensesTabProps) {
   const handleCreateRenewalProcess = async (alvara: any) => {
     if (!client) return
 
-    const processesQuery = query(
-      collection(firestore, "processes"),
+    const processesQuery = visibleProcessesQuery(firestore, userData, false, [
       where("clienteId", "==", clientId),
       where("nomeProcesso", "==", `RENOVAÇÃO: ${alvara.tipo.toUpperCase()}`),
       where("situacao", "!=", "concluido")
-    )
+    ])
+    if (!processesQuery) return
     
     const existing = await getDocs(processesQuery)
     if (!existing.empty) {

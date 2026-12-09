@@ -48,6 +48,7 @@ import {
 import { collection, query, orderBy, doc, writeBatch, type WriteBatch } from "firebase/firestore"
 import { cn } from "@/lib/utils"
 import { buildAssigneeFilterOptions, buildAssignmentOptions, canUserAccessProcess, matchesAssigneeReference, resolveAssigneeName } from "@/lib/assignees"
+import { visibleProcessesQuery } from "@/lib/firestore-visibility"
 import { ProcessDetailsDrawer } from "@/components/processes/process-details-drawer"
 import { CreateProcessModal } from "@/components/processes/create-process-modal"
 import { format, parseISO, addMonths, subMonths, startOfMonth, isValid } from "date-fns"
@@ -167,10 +168,7 @@ export default function ProcessosPage() {
 
   const [isBatchUpdating, setIsBatchUpdating] = useState(false)
 
-  const processesQuery = useMemoFirebase(() => 
-    userLoaded ? query(collection(firestore, "processes"), orderBy("prazo", "asc")) : null, 
-    [firestore, userLoaded]
-  )
+  const processesQuery = useMemoFirebase(() => userLoaded ? visibleProcessesQuery(firestore, userData, true) : null, [firestore, userData, userLoaded])
   const { data: rawProcesses = [], isLoading } = useCollection(processesQuery)
 
   const clientsQuery = useMemoFirebase(() => 

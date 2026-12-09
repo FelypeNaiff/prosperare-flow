@@ -41,8 +41,9 @@ import { LicensesTab } from "@/components/clients/licenses-tab"
 import { ClientCommunicationTool } from "@/components/clients/client-communication-tool"
 import { CndFederalCard } from "@/components/clients/cnd-federal-card"
 import { Label } from "@/components/ui/label"
-import { useFirestore, useDoc, useCollection, useMemoFirebase, updateDocumentNonBlocking, addDocumentNonBlocking } from "@/firebase"
+import { useFirestore, useDoc, useCollection, useMemoFirebase, updateDocumentNonBlocking, addDocumentNonBlocking, useUser } from "@/firebase"
 import { doc, collection, query, where, orderBy, getDocs } from "firebase/firestore"
+import { visibleProcessesQuery, visibleTasksQuery } from "@/lib/firestore-visibility"
 import { useState } from "react"
 import { EditClientModal } from "@/components/clients/edit-client-modal"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -53,6 +54,7 @@ export default function DetalhesClientePage() {
   const params = useParams()
   const router = useRouter()
   const firestore = useFirestore()
+  const { user, userData } = useUser()
   const clientId = params.clientId as string
   const [isEditOpen, setIsEditOpen] = useState(false)
   const [isGenerating, setIsGenerating] = useState(false)
@@ -108,7 +110,9 @@ export default function DetalhesClientePage() {
             groupName: groupInfo.name,
             createdAt: new Date().toISOString(),
             dueDate: new Date(currentYear, currentMonth - 1, parseInt(process.dueDay) || 20).toISOString(),
-            responsibleId: client.accountingContactUserId || "Geral"
+            responsibleId: client.accountingContactUserId || "Geral",
+            restrita: false,
+            criadorId: user?.uid || "",
           }
 
           addDocumentNonBlocking(collection(firestore, "tasks"), newTask)
@@ -140,16 +144,18 @@ export default function DetalhesClientePage() {
         updateDocumentNonBlocking(doc(firestore, "contracts", docSnap.id), { status: 'Suspenso' })
       })
 
-      const processesSnap = await getDocs(query(collection(firestore, "processes"), where("clienteId", "==", clientId)))
-      processesSnap.forEach(docSnap => {
+      const visibleProcesses = visibleProcessesQuery(firestore, userData, false, [where("clienteId", "==", clientId)])
+      const processesSnap = visibleProcesses ? await getDocs(visibleProcesses) : null
+      processesSnap?.forEach(docSnap => {
         const data = docSnap.data()
         if (data.situacao !== 'concluido' && data.situacao !== 'dispensado') {
           updateDocumentNonBlocking(doc(firestore, "processes", docSnap.id), { situacao: 'dispensado' })
         }
       })
 
-      const tasksSnap = await getDocs(query(collection(firestore, "tasks"), where("clientId", "==", clientId)))
-      tasksSnap.forEach(docSnap => {
+      const visibleTasks = visibleTasksQuery(firestore, userData, [where("clientId", "==", clientId)])
+      const tasksSnap = visibleTasks ? await getDocs(visibleTasks) : null
+      tasksSnap?.forEach(docSnap => {
         const data = docSnap.data()
         if (data.status !== 'done' && data.status !== 'cancelled') {
           updateDocumentNonBlocking(doc(firestore, "tasks", docSnap.id), { status: 'cancelled' })
@@ -627,9 +633,10 @@ function InfoItem({ label, value }: { label: string, value: any }) {
 
 function ClientTasksList({ clientId }: { clientId: string }) {
   const firestore = useFirestore()
+  const { userData } = useUser()
   const tasksQuery = useMemoFirebase(() => 
-    query(collection(firestore, "tasks"), where("clientId", "==", clientId), orderBy("createdAt", "desc")),
-    [firestore, clientId]
+    visibleTasksQuery(firestore, userData, [where("clientId", "==", clientId), orderBy("createdAt", "desc")]),
+    [firestore, clientId, userData]
   )
   const { data: tasks, isLoading } = useCollection(tasksQuery)
 
