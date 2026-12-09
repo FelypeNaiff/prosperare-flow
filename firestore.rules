@@ -25,6 +25,18 @@ service cloud.firestore {
       return activeStaff() && user().profile in ['ADMINISTRADOR', 'SÓCIO'];
     }
 
+    function operationalManager() {
+      return activeStaff() && user().profile in ['ADMINISTRADOR', 'SÓCIO', 'SUPERVISOR', 'CONTADOR/GESTOR'];
+    }
+
+    function financialStaff() {
+      return activeStaff() && user().profile in ['ADMINISTRADOR', 'SÓCIO', 'CONTADOR/GESTOR'];
+    }
+
+    function configurationStaff() {
+      return activeStaff() && user().profile in ['ADMINISTRADOR', 'SÓCIO', 'SUPERVISOR'];
+    }
+
     function clientUser() {
       return activeUser() && user().profile == 'CLIENTE';
     }
@@ -80,27 +92,49 @@ service cloud.firestore {
 
     match /clients/{clientId} {
       allow read: if activeStaff() || allowedClientCnpj(resource.data.cnpj);
-      allow create, update, delete: if activeStaff();
+      allow create, update: if activeStaff();
+      allow delete: if administrator() || (activeStaff() && user().profile == 'SUPERVISOR');
     }
 
     match /processes/{processId} {
       allow read: if processVisible(resource.data);
       allow create: if activeStaff()
+        && request.resource.data.clienteId is string
+        && exists(/databases/$(database)/documents/clients/$(request.resource.data.clienteId))
         && request.resource.data.responsavelId is string
         && validActiveStaff(request.resource.data.responsavelId);
       allow update: if processVisible(resource.data)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'id', 'clienteId', 'clientId', 'createdAt', 'criadoEm', 'origemCriacao',
+          'duplicateKey', 'modeloId', 'groupId'
+        ])
         && validActiveStaff(request.resource.data.responsavelId)
+        && (
+          request.resource.data.responsavelId == resource.data.responsavelId
+          || operationalManager()
+        )
         && (
           !('auxiliarId' in request.resource.data)
           || request.resource.data.auxiliarId == 'Nenhum'
           || validActiveStaff(request.resource.data.auxiliarId)
+        )
+        && (
+          request.resource.data.auxiliarId == resource.data.auxiliarId
+          || operationalManager()
         );
       allow delete: if administrator();
     }
 
     match /processAuditLogs/{logId} {
-      allow read: if activeStaff();
+      allow read: if administrator() || (
+        activeStaff()
+        && resource.data.processId is string
+        && exists(/databases/$(database)/documents/processes/$(resource.data.processId))
+        && processVisible(get(/databases/$(database)/documents/processes/$(resource.data.processId)).data)
+      );
       allow create: if activeStaff()
+        && request.resource.data.id == logId
+        && request.resource.data.actorId == request.auth.uid
         && request.resource.data.processId is string
         && exists(/databases/$(database)/documents/processes/$(request.resource.data.processId))
         && processVisible(get(/databases/$(database)/documents/processes/$(request.resource.data.processId)).data);
@@ -123,8 +157,20 @@ service cloud.firestore {
         administrator()
         || (
           activeStaff()
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'id', 'clientId', 'criadorId', 'createdAt', 'origem'
+          ])
           && validActiveStaff(request.resource.data.responsibleId)
           && request.resource.data.restrita is bool
+          && (
+            request.resource.data.responsibleId == resource.data.responsibleId
+            || operationalManager()
+          )
+          && (
+            request.resource.data.restrita == resource.data.restrita
+            || resource.data.criadorId == request.auth.uid
+            || operationalManager()
+          )
         )
         || (
           allowedClientCnpj(resource.data.clientId)
@@ -143,8 +189,26 @@ service cloud.firestore {
     }
 
     match /taskAuditLogs/{logId} {
-      allow read: if activeStaff();
-      allow create: if activeStaff();
+      allow read: if administrator() || (
+        activeStaff()
+        && resource.data.taskId is string
+        && exists(/databases/$(database)/documents/tasks/$(resource.data.taskId))
+        && taskVisible(get(/databases/$(database)/documents/tasks/$(resource.data.taskId)).data)
+      );
+      allow create: if activeStaff()
+        && request.resource.data.id == logId
+        && request.resource.data.actorId == request.auth.uid
+        && request.resource.data.taskId is string
+        && (
+          (
+            exists(/databases/$(database)/documents/tasks/$(request.resource.data.taskId))
+            && taskVisible(get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data)
+          )
+          || (
+            existsAfter(/databases/$(database)/documents/tasks/$(request.resource.data.taskId))
+            && taskVisible(getAfter(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data)
+          )
+        );
       allow update, delete: if false;
     }
 
@@ -154,23 +218,42 @@ service cloud.firestore {
     }
 
     match /clientAccesses/{accessId} {
-      allow read, create, update, delete: if activeStaff();
+      allow read, create, update, delete: if operationalManager();
     }
 
     match /notifications/{notificationId} {
       allow read, update, delete: if activeStaff() || (activeUser() && resource.data.userId == request.auth.uid);
-      allow create: if activeStaff();
+      allow create: if activeStaff() && validActiveStaff(request.resource.data.userId);
     }
 
-    match /{collectionName}/{documentId} {
-      allow read, create, update, delete: if activeStaff() && collectionName in [
-        'alvaras', 'analisesFiscais', 'certidoes', 'certifications',
-        'contracts', 'financeAuditLogs', 'generated_documents', 'installments',
-        'irpf_declarations', 'irpf_stages', 'legalizacoes', 'letterheadAssets',
-        'obligation_groups', 'officeSettings', 'payables', 'processoModelos',
-        'receivables', 'settings', 'societaryAlterations', 'societaryOpenings'
-      ];
+    match /financeAuditLogs/{logId} {
+      allow read: if financialStaff();
+      allow create: if financialStaff()
+        && request.resource.data.id == logId
+        && request.resource.data.actorId == request.auth.uid;
+      allow update, delete: if false;
     }
+
+    match /contracts/{documentId} { allow read, create, update, delete: if financialStaff(); }
+    match /payables/{documentId} { allow read, create, update, delete: if financialStaff(); }
+    match /receivables/{documentId} { allow read, create, update, delete: if financialStaff(); }
+    match /obligation_groups/{documentId} { allow read, create, update, delete: if operationalManager(); }
+    match /officeSettings/{documentId} { allow read, create, update, delete: if configurationStaff(); }
+    match /settings/{documentId} { allow read, create, update, delete: if configurationStaff(); }
+
+    match /alvaras/{documentId} { allow read, create, update, delete: if activeStaff(); }
+    match /analisesFiscais/{documentId} { allow read, create, update, delete: if activeStaff(); }
+    match /certidoes/{documentId} { allow read, create, update, delete: if activeStaff(); }
+    match /certifications/{documentId} { allow read, create, update, delete: if activeStaff(); }
+    match /generated_documents/{documentId} { allow read, create, update, delete: if activeStaff(); }
+    match /installments/{documentId} { allow read, create, update, delete: if activeStaff(); }
+    match /irpf_declarations/{documentId} { allow read, create, update, delete: if activeStaff(); }
+    match /irpf_stages/{documentId} { allow read, create, update, delete: if activeStaff(); }
+    match /legalizacoes/{documentId} { allow read, create, update, delete: if activeStaff(); }
+    match /letterheadAssets/{documentId} { allow read, create, update, delete: if activeStaff(); }
+    match /processoModelos/{documentId} { allow read, create, update, delete: if activeStaff(); }
+    match /societaryAlterations/{documentId} { allow read, create, update, delete: if activeStaff(); }
+    match /societaryOpenings/{documentId} { allow read, create, update, delete: if activeStaff(); }
 
     match /fiscalCompanyConfigs/{document=**} { allow read, write: if false; }
     match /fiscalDocuments/{document=**} { allow read, write: if false; }

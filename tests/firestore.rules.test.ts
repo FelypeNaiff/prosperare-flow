@@ -9,6 +9,7 @@ import {
 } from "@firebase/rules-unit-testing";
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -26,6 +27,8 @@ const users = {
   admin: { fullName: "ADMIN", profile: "ADMINISTRADOR", status: "ATIVO" },
   staffA: { fullName: "NOME IGUAL", profile: "ASSISTENTE", status: "ATIVO" },
   staffB: { fullName: "NOME IGUAL", profile: "ASSISTENTE", status: "ATIVO" },
+  manager: { fullName: "GESTOR", profile: "CONTADOR/GESTOR", status: "ATIVO" },
+  supervisor: { fullName: "SUPERVISOR", profile: "SUPERVISOR", status: "ATIVO" },
   inactive: { fullName: "INATIVO", profile: "ASSISTENTE", status: "INATIVO" },
   clientA: { fullName: "CLIENTE A", profile: "CLIENTE", status: "ATIVO", cnpj: "111", allowedCnpjs: ["111"] },
   clientB: { fullName: "CLIENTE B", profile: "CLIENTE", status: "ATIVO", cnpj: "222", allowedCnpjs: ["222"] },
@@ -54,6 +57,8 @@ beforeEach(async () => {
       setDoc(doc(db, "tasks", "private-a"), { restrita: true, criadorId: "staffA", responsibleId: "staffA", clientId: "company-a" }),
       setDoc(doc(db, "tasks", "private-b"), { restrita: true, criadorId: "staffB", responsibleId: "staffB", clientId: "company-b" }),
       setDoc(doc(db, "tasks", "portal-a"), { restrita: false, criadorId: "clientA", responsibleId: "Geral", clientId: "111", origem: "PORTAL_CLIENTE" }),
+      setDoc(doc(db, "processAuditLogs", "other-log"), { id: "other-log", processId: "other", actorId: "staffB" }),
+      setDoc(doc(db, "taskAuditLogs", "other-task-log"), { id: "other-task-log", taskId: "private-b", actorId: "staffB" }),
       setDoc(doc(db, "fiscalCompanyConfigs", "111"), { clientId: "company-a" }),
       setDoc(doc(db, "payables", "payable-a"), { clientId: "company-a" }),
       setDoc(doc(db, "unknownCollection", "unknown"), { value: true }),
@@ -103,9 +108,82 @@ test("cliente acessa somente demanda de portal da própria empresa", async () =>
 
 test("criação e reatribuição exigem UID de colaborador ativo", async () => {
   const db = dbFor("staffA");
-  await assertSucceeds(setDoc(doc(db, "processes", "new"), { responsavelId: "staffB", auxiliarId: "Nenhum" }));
-  await assertFails(setDoc(doc(db, "processes", "invalid"), { responsavelId: "inactive", auxiliarId: "Nenhum" }));
-  await assertSucceeds(updateDoc(doc(db, "processes", "own"), { responsavelId: "staffB" }));
+  await assertSucceeds(setDoc(doc(db, "processes", "new"), { clienteId: "company-a", responsavelId: "staffB", auxiliarId: "Nenhum" }));
+  await assertFails(setDoc(doc(db, "processes", "invalid"), { clienteId: "company-a", responsavelId: "inactive", auxiliarId: "Nenhum" }));
+  await assertFails(updateDoc(doc(db, "processes", "own"), { responsavelId: "staffB" }));
+  await assertSucceeds(updateDoc(doc(dbFor("manager"), "processes", "general"), { responsavelId: "staffB" }));
+});
+
+test("funcionário sem autorização não exclui cliente", async () => {
+  await assertFails(deleteDoc(doc(dbFor("staffA"), "clients", "company-a")));
+});
+
+test("supervisor pode excluir cliente conforme perfil padrão", async () => {
+  await assertSucceeds(deleteDoc(doc(dbFor("supervisor"), "clients", "company-b")));
+});
+
+test("funcionário não altera empresa nem campos imutáveis do processo", async () => {
+  const process = doc(dbFor("staffA"), "processes", "own");
+  await assertFails(updateDoc(process, { clienteId: "company-b" }));
+  await assertFails(updateDoc(process, { criadoEm: "alterado" }));
+  await assertFails(updateDoc(process, { duplicateKey: "forjado" }));
+});
+
+test("assistente não acessa financeiro e gestor autorizado preserva acesso", async () => {
+  await assertFails(getDoc(doc(dbFor("staffA"), "payables", "payable-a")));
+  await assertSucceeds(getDoc(doc(dbFor("manager"), "payables", "payable-a")));
+});
+
+test("logs de auditoria exigem identidade autenticada e são imutáveis", async () => {
+  const db = dbFor("staffA");
+  await assertFails(setDoc(doc(db, "processAuditLogs", "forged"), {
+    id: "forged",
+    processId: "own",
+    actorId: "staffB",
+  }));
+  await assertSucceeds(setDoc(doc(db, "processAuditLogs", "valid"), {
+    id: "valid",
+    processId: "own",
+    actorId: "staffA",
+  }));
+  await assertFails(updateDoc(doc(db, "processAuditLogs", "valid"), { actorId: "staffB" }));
+  await assertFails(getDoc(doc(db, "processAuditLogs", "other-log")));
+  await assertFails(getDoc(doc(db, "taskAuditLogs", "other-task-log")));
+});
+
+test("auditoria financeira exige perfil financeiro e UID autenticado", async () => {
+  await assertFails(setDoc(doc(dbFor("staffA"), "financeAuditLogs", "assistant-log"), {
+    id: "assistant-log",
+    actorId: "staffA",
+  }));
+  await assertFails(setDoc(doc(dbFor("manager"), "financeAuditLogs", "forged-finance-log"), {
+    id: "forged-finance-log",
+    actorId: "staffA",
+  }));
+  await assertSucceeds(setDoc(doc(dbFor("manager"), "financeAuditLogs", "manager-log"), {
+    id: "manager-log",
+    actorId: "manager",
+  }));
+  await assertFails(updateDoc(doc(dbFor("manager"), "financeAuditLogs", "manager-log"), { actorId: "staffA" }));
+});
+
+test("cofre e configurações respeitam os perfis padrão comprovados", async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "clientAccesses", "secret-a"), { clientId: "company-a" });
+    await setDoc(doc(context.firestore(), "settings", "office"), { name: "office" });
+  });
+  await assertFails(getDoc(doc(dbFor("staffA"), "clientAccesses", "secret-a")));
+  await assertSucceeds(getDoc(doc(dbFor("manager"), "clientAccesses", "secret-a")));
+  await assertFails(getDoc(doc(dbFor("manager"), "settings", "office")));
+  await assertSucceeds(getDoc(doc(dbFor("supervisor"), "settings", "office")));
+});
+
+test("demanda não permite troca de empresa, criador ou responsável por assistente", async () => {
+  const task = doc(dbFor("staffA"), "tasks", "private-a");
+  await assertFails(updateDoc(task, { clientId: "company-b" }));
+  await assertFails(updateDoc(task, { criadorId: "staffB" }));
+  await assertFails(updateDoc(task, { responsibleId: "staffB" }));
+  await assertSucceeds(updateDoc(doc(dbFor("manager"), "tasks", "public"), { responsibleId: "staffA" }));
 });
 
 test("demanda não restrita é da equipe e restrita limita criador e responsável", async () => {
