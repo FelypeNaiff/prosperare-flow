@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, ReactNode, useMemo, useState, useEffect } from 'react';
 import { FirebaseApp } from 'firebase/app';
-import { Firestore, doc, setDoc } from 'firebase/firestore';
+import { Firestore, doc, getDoc, setDoc } from 'firebase/firestore';
 import { Auth, User, onAuthStateChanged } from 'firebase/auth';
 import { auth as authInstance, firestore as firestoreInstance, firebaseApp as appInstance } from './init';
 
@@ -55,43 +55,55 @@ export const FirebaseProvider: React.FC<{ children: ReactNode }> = ({ children }
       } : prev);
     }, 5000);
 
-    const unsubscribeAuth = onAuthStateChanged(authInstance, (firebaseUser) => {
+    const unsubscribeAuth = onAuthStateChanged(authInstance, async (firebaseUser) => {
       window.clearTimeout(authStartupTimeout);
       if (firebaseUser) {
-        // Provisionamento automático para administradores semente
-        const seedAdmins = [
-          'pscsucesso@gmail.com', 
-          'felypenaiff01@gmail.com', 
-          'thalyssonluiz@gmail.com',
-          'cpgama79@gmail.com',
-          'marrypassosmarques@gmail.com',
-          'thalyssonluiz20@gmail.com'
-        ];
-        if (seedAdmins.includes(firebaseUser.email || "")) {
-          const name = firebaseUser.email?.includes('felype') ? 'FELYPE NAIFF' : 
-                       firebaseUser.email?.includes('thalysson') ? 'THALYSSON LUIZ' : 
-                       firebaseUser.email?.includes('cpgama79') ? 'CP GAMA' :
-                       firebaseUser.email?.includes('marrypassosmarques') ? 'MARRY PASSOS' : 'ADMINISTRADOR GERAL';
-          
-          const userRef = doc(firestoreInstance, "users", firebaseUser.uid);
-          setDoc(userRef, {
-            id: firebaseUser.uid,
-            fullName: name,
-            email: firebaseUser.email,
-            profile: 'ADMINISTRADOR',
-            status: 'ATIVO',
-            createdAt: new Date().toISOString()
-          }, { merge: true });
-        }
+        try {
+          const seedAdmins = [
+            'pscsucesso@gmail.com',
+            'felypenaiff01@gmail.com',
+            'thalyssonluiz@gmail.com',
+            'cpgama79@gmail.com',
+            'marrypassosmarques@gmail.com',
+            'thalyssonluiz20@gmail.com'
+          ];
+          if (seedAdmins.includes(firebaseUser.email || "")) {
+            const name = firebaseUser.email?.includes('felype') ? 'FELYPE NAIFF' :
+                         firebaseUser.email?.includes('thalysson') ? 'THALYSSON LUIZ' :
+                         firebaseUser.email?.includes('cpgama79') ? 'CP GAMA' :
+                         firebaseUser.email?.includes('marrypassosmarques') ? 'MARRY PASSOS' : 'ADMINISTRADOR GERAL';
 
-        setState(prev => ({
-          ...prev,
-          user: firebaseUser,
-          userData: { email: firebaseUser.email, uid: firebaseUser.uid },
-          isUserLoading: false,
-          isAuthChecking: false,
-          userLoaded: true,
-        }));
+            const userRef = doc(firestoreInstance, "users", firebaseUser.uid);
+            await setDoc(userRef, {
+              id: firebaseUser.uid,
+              fullName: name,
+              email: firebaseUser.email,
+              profile: 'ADMINISTRADOR',
+              status: 'ATIVO',
+              createdAt: new Date().toISOString()
+            }, { merge: true });
+          }
+
+          const profileSnapshot = await getDoc(doc(firestoreInstance, "users", firebaseUser.uid));
+          const profileData = profileSnapshot.exists() ? profileSnapshot.data() : {};
+          setState(prev => ({
+            ...prev,
+            user: firebaseUser,
+            userData: { ...profileData, id: firebaseUser.uid, uid: firebaseUser.uid, email: firebaseUser.email },
+            isUserLoading: false,
+            isAuthChecking: false,
+            userLoaded: true,
+          }));
+        } catch {
+          setState(prev => ({
+            ...prev,
+            user: firebaseUser,
+            userData: { id: firebaseUser.uid, uid: firebaseUser.uid, email: firebaseUser.email },
+            isUserLoading: false,
+            isAuthChecking: false,
+            userLoaded: true,
+          }));
+        }
       } else {
         setState(prev => ({
           ...prev,

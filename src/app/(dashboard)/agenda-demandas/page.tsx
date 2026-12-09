@@ -13,6 +13,7 @@ import {
   useUser
 } from "@/firebase"
 import { collection } from "firebase/firestore"
+import { visibleTasksQuery } from "@/lib/firestore-visibility"
 import { format, parseISO, startOfMonth, endOfMonth, eachDayOfInterval, startOfWeek, endOfWeek, isSameMonth, isToday, addMonths, subMonths, isSameDay, isBefore, startOfDay } from "date-fns"
 import { ptBR } from "date-fns/locale"
 import { cn } from "@/lib/utils"
@@ -21,7 +22,7 @@ import { buildAssigneeFilterOptions, matchesAssigneeReference, resolveAssigneeNa
 
 export default function AgendaDemandasPage() {
   const firestore = useFirestore()
-  const { userLoaded, selectedUser } = useUser()
+  const { userData, userLoaded, selectedUser } = useUser()
   const [currentDate, setCurrentDate] = useState(new Date())
   const [selectedTicket, setSelectedTicket] = useState<any>(null)
   
@@ -30,7 +31,7 @@ export default function AgendaDemandasPage() {
   const [filtroPrazo, setFiltroPrazo] = useState("todas") // todas, atrasadas, hoje, no_prazo
 
   // Queries
-  const tasksQuery = useMemoFirebase(() => userLoaded ? collection(firestore, "tasks") : null, [firestore, userLoaded])
+  const tasksQuery = useMemoFirebase(() => userLoaded ? visibleTasksQuery(firestore, userData) : null, [firestore, userData, userLoaded])
   const { data: rawTasks = [], isLoading } = useCollection(tasksQuery)
 
   const clientsQuery = useMemoFirebase(() => userLoaded ? collection(firestore, "clients") : null, [firestore, userLoaded])

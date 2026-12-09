@@ -1,57 +1,184 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isSignedIn() {
+    function signedIn() {
       return request.auth != null;
     }
 
-    function currentUser() {
+    function hasUser() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function user() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
-    function isStaff() {
-      return isSignedIn()
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && currentUser().status == 'ATIVO'
-        && currentUser().profile != 'CLIENTE';
+    function activeUser() {
+      return hasUser() && user().status == 'ATIVO';
     }
 
-    function canManageAccess() {
-      return isStaff()
-        && currentUser().profile in ['ADMINISTRADOR', 'SÓCIO'];
+    function activeStaff() {
+      return activeUser() && user().profile != 'CLIENTE';
     }
 
-    // Identidades: colaboradores podem consultar a equipe para atribuição de
-    // tarefas. Clientes visualizam somente o próprio cadastro. Alterações de
-    // perfil, status e vínculos ficam restritas à administração.
+    function administrator() {
+      return activeStaff() && user().profile in ['ADMINISTRADOR', 'SÓCIO'];
+    }
+
+    function clientUser() {
+      return activeUser() && user().profile == 'CLIENTE';
+    }
+
+    function allowedClientCnpj(cnpj) {
+      return clientUser() && (
+        user().cnpj == cnpj
+        || (user().allowedCnpjs is list && user().allowedCnpjs.hasAny([cnpj]))
+      );
+    }
+
+    function validActiveStaff(uid) {
+      return uid == 'Geral' || (
+        uid is string
+        && exists(/databases/$(database)/documents/users/$(uid))
+        && get(/databases/$(database)/documents/users/$(uid)).data.status == 'ATIVO'
+        && get(/databases/$(database)/documents/users/$(uid)).data.profile != 'CLIENTE'
+      );
+    }
+
+    function processVisible(data) {
+      return administrator() || (
+        activeStaff() && (
+          data.responsavelId == request.auth.uid
+          || data.auxiliarId == request.auth.uid
+          || data.responsavelId == 'Geral'
+        )
+      );
+    }
+
+    function taskVisible(data) {
+      return administrator() || (
+        activeStaff() && (
+          data.restrita == false
+          || data.criadorId == request.auth.uid
+          || data.responsibleId == request.auth.uid
+        )
+      ) || (
+        allowedClientCnpj(data.clientId)
+        && data.origem == 'PORTAL_CLIENTE'
+      );
+    }
+
     match /users/{userId} {
-      allow read: if isStaff() || (isSignedIn() && request.auth.uid == userId);
-      allow create, update, delete: if canManageAccess();
+      allow read: if activeStaff() || (activeUser() && request.auth.uid == userId);
+      allow create, update, delete: if administrator();
     }
 
-    // Perfis determinam acesso a módulos sensíveis e não podem ser alterados
-    // por quem apenas consome essas permissões.
     match /accessProfiles/{profileId} {
-      allow read: if isStaff();
-      allow create, update, delete: if canManageAccess();
+      allow read: if activeStaff();
+      allow create, update, delete: if administrator();
     }
 
-    // Dados fiscais são acessados exclusivamente pelas rotas server-side, que
-    // validam token, perfil e vínculo empresarial antes de usar o Admin SDK.
-    // Impede que o fallback legado exponha notas, artefatos ou webhooks.
+    match /clients/{clientId} {
+      allow read: if activeStaff() || allowedClientCnpj(resource.data.cnpj);
+      allow create, update, delete: if activeStaff();
+    }
+
+    match /processes/{processId} {
+      allow read: if processVisible(resource.data);
+      allow create: if activeStaff()
+        && request.resource.data.responsavelId is string
+        && validActiveStaff(request.resource.data.responsavelId);
+      allow update: if processVisible(resource.data)
+        && validActiveStaff(request.resource.data.responsavelId)
+        && (
+          !('auxiliarId' in request.resource.data)
+          || request.resource.data.auxiliarId == 'Nenhum'
+          || validActiveStaff(request.resource.data.auxiliarId)
+        );
+      allow delete: if administrator();
+    }
+
+    match /processAuditLogs/{logId} {
+      allow read: if activeStaff();
+      allow create: if activeStaff()
+        && request.resource.data.processId is string
+        && exists(/databases/$(database)/documents/processes/$(request.resource.data.processId))
+        && processVisible(get(/databases/$(database)/documents/processes/$(request.resource.data.processId)).data);
+      allow update, delete: if false;
+    }
+
+    match /tasks/{taskId} {
+      allow read: if taskVisible(resource.data);
+      allow create: if (
+        activeStaff()
+        && request.resource.data.criadorId == request.auth.uid
+        && validActiveStaff(request.resource.data.responsibleId)
+        && request.resource.data.restrita is bool
+      ) || (
+        allowedClientCnpj(request.resource.data.clientId)
+        && request.resource.data.origem == 'PORTAL_CLIENTE'
+        && request.resource.data.responsibleId == 'Geral'
+      );
+      allow update: if taskVisible(resource.data) && (
+        administrator()
+        || (
+          activeStaff()
+          && validActiveStaff(request.resource.data.responsibleId)
+          && request.resource.data.restrita is bool
+        )
+        || (
+          allowedClientCnpj(resource.data.clientId)
+          && resource.data.origem == 'PORTAL_CLIENTE'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['notes', 'status', 'updatedAt'])
+        )
+      );
+      allow delete: if administrator();
+
+      match /comments/{commentId} {
+        allow read: if taskVisible(get(/databases/$(database)/documents/tasks/$(taskId)).data);
+        allow create: if taskVisible(get(/databases/$(database)/documents/tasks/$(taskId)).data)
+          && request.resource.data.userId == request.auth.uid;
+        allow update, delete: if administrator();
+      }
+    }
+
+    match /taskAuditLogs/{logId} {
+      allow read: if activeStaff();
+      allow create: if activeStaff();
+      allow update, delete: if false;
+    }
+
+    match /funcionarios/{employeeId} {
+      allow read: if activeStaff() || allowedClientCnpj(resource.data.clientCnpj);
+      allow create, update, delete: if activeStaff();
+    }
+
+    match /clientAccesses/{accessId} {
+      allow read, create, update, delete: if activeStaff();
+    }
+
+    match /notifications/{notificationId} {
+      allow read, update, delete: if activeStaff() || (activeUser() && resource.data.userId == request.auth.uid);
+      allow create: if activeStaff();
+    }
+
+    match /{collectionName}/{documentId} {
+      allow read, create, update, delete: if activeStaff() && collectionName in [
+        'alvaras', 'analisesFiscais', 'certidoes', 'certifications',
+        'contracts', 'financeAuditLogs', 'generated_documents', 'installments',
+        'irpf_declarations', 'irpf_stages', 'legalizacoes', 'letterheadAssets',
+        'obligation_groups', 'officeSettings', 'payables', 'processoModelos',
+        'receivables', 'settings', 'societaryAlterations', 'societaryOpenings'
+      ];
+    }
+
     match /fiscalCompanyConfigs/{document=**} { allow read, write: if false; }
     match /fiscalDocuments/{document=**} { allow read, write: if false; }
     match /fiscalArtifacts/{document=**} { allow read, write: if false; }
     match /fiscalWebhookEvents/{document=**} { allow read, write: if false; }
 
-    // Compatibilidade temporária: as coleções operacionais serão segmentadas
-    // por perfil e empresa nas próximas etapas. Users e accessProfiles ficam
-    // fora deste fallback para que as regras específicas acima prevaleçam.
-    match /{topLevelCollection}/{document=**} {
-      allow read, write: if isSignedIn()
-        && topLevelCollection != 'users'
-        && topLevelCollection != 'accessProfiles'
-        && !(topLevelCollection in ['fiscalCompanyConfigs', 'fiscalDocuments', 'fiscalArtifacts', 'fiscalWebhookEvents']);
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
