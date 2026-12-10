@@ -10,6 +10,9 @@ let AuthenticatedIdentityError: any;
 let resolveIdentityForToken: any;
 let authenticateFiscalRequest: any;
 let identityRouteGet: any;
+let activateIdentityLink: any;
+let rollbackIdentityLink: any;
+let IdentityLinkAdminError: any;
 
 const thalyssonCanonicalId = "IQd0FcRXSWUZdftKUl9ElQDrYwK2";
 const thalyssonHistoricalId = "xbm3sap8h";
@@ -21,6 +24,7 @@ before(async () => {
   ({ AuthenticatedIdentityError, resolveIdentityForToken } = await import("../src/lib/auth/server-identity"));
   ({ authenticateFiscalRequest } = await import("../src/lib/fiscal/access"));
   ({ GET: identityRouteGet } = await import("../src/app/api/auth/identity/route"));
+  ({ activateIdentityLink, rollbackIdentityLink, IdentityLinkAdminError } = await import("../src/lib/auth/identity-link-admin"));
   for (const uid of authUids) await adminAuth.createUser({ uid, email: `${uid}@example.test`, password: "Test-only-123!" });
   await Promise.all([
     adminDb.collection("users").doc("operational-admin").set({ authUid: "auth-admin", status: "ATIVO", profile: "ADMINISTRADOR", pin: "1234" }),
@@ -98,4 +102,68 @@ test("rota fiscal server-side usa a mesma identidade vinculada e não expõe PIN
   const response = await identityRouteGet(request);
   assert.equal(response.status, 200);
   assert.match(response.headers.get("cache-control") || "", /private, no-store/);
+});
+
+test("ativação administrativa cria os dois lados, é idempotente e auditável", async () => {
+  await adminAuth.createUser({ uid: "auth-new", email: "auth-new@example.test", password: "Test-only-123!" });
+  await adminDb.collection("users").doc("employee-new").set({ status: "ATIVO", profile: "ASSISTENTE" });
+  const input = {
+    authUid: "auth-new",
+    operationalUserId: "employee-new",
+    approvedByOperationalUserId: "operational-admin",
+    approvalReference: "owner-approval-test",
+    operationId: "link-new-001",
+  };
+  const created = await activateIdentityLink(adminDb, adminAuth, input);
+  const repeated = await activateIdentityLink(adminDb, adminAuth, { ...input, operationId: "link-new-repeat" });
+  assert.equal(created.status, "CREATED");
+  assert.equal(repeated.status, "ALREADY_LINKED");
+  assert.equal((await adminDb.collection("authIdentityLinks").doc("auth-new").get()).data()?.operationalUserId, "employee-new");
+  assert.equal((await adminDb.collection("users").doc("employee-new").get()).data()?.authUid, "auth-new");
+  assert.equal((await adminDb.collection("identityLinkAuditLogs").doc("link-new-001").get()).exists, true);
+  assert.equal((await adminDb.collection("identityLinkAuditLogs").doc("link-new-repeat").get()).exists, false);
+  await adminDb.collection("identityLinkAuditLogs").doc("link-new-001").delete();
+  await adminDb.collection("authIdentityLinks").doc("auth-new").delete();
+  await adminDb.collection("users").doc("employee-new").delete();
+  await adminAuth.deleteUser("auth-new");
+});
+
+test("ativação bloqueia conflitos nos dois sentidos sem escrita parcial", async () => {
+  await adminAuth.createUser({ uid: "auth-conflicting", email: "auth-conflicting@example.test", password: "Test-only-123!" });
+  await adminDb.collection("users").doc("employee-conflicting").set({ authUid: "another-auth", status: "ATIVO", profile: "ASSISTENTE" });
+  await assert.rejects(() => activateIdentityLink(adminDb, adminAuth, {
+    authUid: "auth-conflicting",
+    operationalUserId: "employee-conflicting",
+    approvedByOperationalUserId: "operational-admin",
+    approvalReference: "owner-approval-test",
+    operationId: "link-conflict-001",
+  }), (error: any) => error instanceof IdentityLinkAdminError && error.code === "CONFLICT");
+  assert.equal((await adminDb.collection("authIdentityLinks").doc("auth-conflicting").get()).exists, false);
+  assert.equal((await adminDb.collection("identityLinkAuditLogs").doc("link-conflict-001").get()).exists, false);
+  await adminDb.collection("users").doc("employee-conflicting").delete();
+  await adminAuth.deleteUser("auth-conflicting");
+});
+
+test("rollback restaura o estado anterior e bloqueia recuperação sobre estado divergente", async () => {
+  await adminAuth.createUser({ uid: "auth-rollback", email: "auth-rollback@example.test", password: "Test-only-123!" });
+  await adminDb.collection("users").doc("employee-rollback").set({ status: "ATIVO", profile: "ASSISTENTE" });
+  await activateIdentityLink(adminDb, adminAuth, {
+    authUid: "auth-rollback",
+    operationalUserId: "employee-rollback",
+    approvedByOperationalUserId: "operational-admin",
+    approvalReference: "owner-approval-test",
+    operationId: "link-rollback-001",
+  });
+  const rolledBack = await rollbackIdentityLink(adminDb, { operationId: "link-rollback-001", rollbackOperationId: "rollback-001" });
+  assert.equal(rolledBack.status, "ROLLED_BACK");
+  assert.equal((await adminDb.collection("authIdentityLinks").doc("auth-rollback").get()).exists, false);
+  assert.equal((await adminDb.collection("users").doc("employee-rollback").get()).data()?.authUid, undefined);
+  await assert.rejects(
+    () => rollbackIdentityLink(adminDb, { operationId: "link-rollback-001", rollbackOperationId: "rollback-002" }),
+    (error: any) => error instanceof IdentityLinkAdminError && error.code === "CONFLICT",
+  );
+  await adminDb.collection("identityLinkAuditLogs").doc("link-rollback-001").delete();
+  await adminDb.collection("identityLinkAuditLogs").doc("rollback-001").delete();
+  await adminDb.collection("users").doc("employee-rollback").delete();
+  await adminAuth.deleteUser("auth-rollback");
 });
