@@ -10,8 +10,7 @@ import {
   UserPlus,
   Save,
   ShieldCheck,
-  Edit2,
-  Lock
+  Edit2
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
@@ -57,8 +56,6 @@ import { collection, doc } from "firebase/firestore"
 import { useRouter } from "next/navigation"
 import { cn } from "@/lib/utils"
 
-import { useEffect } from "react"
-
 const DEPARTMENTS_LIST = [
   "Fiscal", "Pessoal", "Contábil", "Financeiro", "Comercial", "Administrativo"
 ]
@@ -77,71 +74,29 @@ export default function EquipePage() {
   const profilesQuery = useMemoFirebase(() => collection(firestore, "accessProfiles"), [firestore])
   const { data: dbProfiles = [] } = useCollection(profilesQuery)
 
-  // --- Função utilitária temporária para revogação em massa ---
-  useEffect(() => {
-    const runFix = async () => {
-      try {
-        const { getDocs, updateDoc, doc } = await import("firebase/firestore");
-        const snap = await getDocs(usersQuery);
-        snap.forEach((docSnap) => {
-          const data = docSnap.data();
-          const name = (data.fullName || "").toUpperCase();
-          if (name.includes("CHARLES PEREIRA") || name.includes("MARRYETH GIZELLE")) {
-            let changed = false;
-            let currentDepts = data.departmentIds || [];
-            
-            // Remover 'Financeiro' ou 'FINANCEIRO' ou 'financeiro' se houver
-            const hasFin = currentDepts.some((d: string) => d.toUpperCase() === "FINANCEIRO");
-            
-            if (hasFin) {
-              currentDepts = currentDepts.filter((d: string) => d.toUpperCase() !== "FINANCEIRO");
-              changed = true;
-            }
-            
-            if (changed) {
-              updateDoc(docSnap.ref, { departmentIds: currentDepts });
-              console.log(`[REVOGAÇÃO] Acesso FINANCEIRO removido de: ${name}`);
-            }
-          }
-        });
-      } catch (e) {
-        console.error("Erro na revogação em massa:", e);
-      }
-    };
-    runFix();
-  }, [usersQuery]);
-  // -------------------------------------------------------------
-
   const [newMember, setNewMember] = useState({
     fullName: "",
     email: "",
     profile: "ASSISTENTE",
     departmentIds: [] as string[],
-    status: "ATIVO",
-    pin: "1234"
+    status: "ATIVO"
   })
 
   const [editFormData, setEditFormData] = useState({
     fullName: "",
     email: "",
     profile: "",
-    departmentIds: [] as string[],
-    pin: ""
+    departmentIds: [] as string[]
   })
 
   const handleRegister = () => {
-    if (!newMember.fullName || !newMember.email || !newMember.profile || !newMember.pin) {
-      toast({ title: "Erro", description: "Nome, E-mail, Perfil e PIN são obrigatórios.", variant: "destructive" })
+    if (!newMember.fullName || !newMember.email || !newMember.profile) {
+      toast({ title: "Erro", description: "Nome, e-mail e perfil são obrigatórios.", variant: "destructive" })
       return
     }
 
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newMember.email)) {
       toast({ title: "Erro", description: "Informe um e-mail vÃ¡lido para o colaborador.", variant: "destructive" })
-      return
-    }
-
-    if (newMember.pin.length !== 4) {
-      toast({ title: "Erro", description: "O PIN deve ter exatamente 4 dígitos.", variant: "destructive" })
       return
     }
 
@@ -158,8 +113,8 @@ export default function EquipePage() {
     setIsInviteOpen(false)
     setDocumentNonBlocking(userRef, userData, { merge: true })
     
-    setNewMember({ fullName: "", email: "", profile: "ASSISTENTE", departmentIds: [], status: "ATIVO", pin: "1234" })
-    toast({ title: "Colaborador Cadastrado!", description: `Perfil pronto para uso com PIN ${userData.pin}.` })
+    setNewMember({ fullName: "", email: "", profile: "ASSISTENTE", departmentIds: [], status: "ATIVO" })
+    toast({ title: "Colaborador Cadastrado!", description: "Perfil operacional criado sem conceder acesso Firebase automaticamente." })
   }
 
   const handleOpenEdit = (member: any) => {
@@ -168,25 +123,19 @@ export default function EquipePage() {
       fullName: member.fullName || "",
       email: member.email || "",
       profile: member.profile || "ASSISTENTE",
-      departmentIds: member.departmentIds || [],
-      pin: member.pin || "1234"
+      departmentIds: member.departmentIds || []
     })
     setIsEditOpen(true)
   }
 
   const handleUpdateMember = () => {
-    if (!selectedMember || !editFormData.email || !editFormData.pin) return
+    if (!selectedMember || !editFormData.email) return
     
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(editFormData.email)) {
       toast({ title: "Erro", description: "Informe um e-mail vÃ¡lido para o colaborador.", variant: "destructive" })
       return
     }
     
-    if (editFormData.pin.length !== 4) {
-      toast({ title: "Erro", description: "O PIN deve ter exatamente 4 dígitos.", variant: "destructive" })
-      return
-    }
-
     const userRef = doc(firestore, "users", selectedMember.id)
     updateDocumentNonBlocking(userRef, {
       ...editFormData,
@@ -283,8 +232,8 @@ export default function EquipePage() {
                         </Avatar>
                         <div className="flex flex-col">
                           <span className="font-semibold text-sm text-[#2C4156]">{member.fullName}</span>
-                          <span className="text-[9px] text-[#98A7AA] flex items-center gap-1 font-medium">
-                            <Lock className="h-2 w-2" /> PIN: {member.pin || "----"}
+                          <span className="text-[9px] text-[#98A7AA] font-medium">
+                            {member.authUid ? "Conta individual vinculada" : "Sem conta individual vinculada"}
                           </span>
                         </div>
                       </div>
@@ -358,7 +307,7 @@ export default function EquipePage() {
           <DialogHeader className="p-6 bg-[#2C4156] text-white shrink-0">
             <DialogTitle className="text-2xl font-black uppercase tracking-tight">Nova Identidade</DialogTitle>
             <DialogDescription className="text-white/60 font-bold uppercase text-[10px] tracking-widest">
-              Defina o nome e o código de acesso (PIN) do novo colaborador.
+              Crie o cadastro operacional sem conceder acesso Firebase automaticamente.
             </DialogDescription>
           </DialogHeader>
           
@@ -383,20 +332,9 @@ export default function EquipePage() {
                   onChange={(e) => setNewMember({...newMember, email: e.target.value.trim().toLowerCase()})}
                   className="border-[#D2D7DB] font-bold lowercase h-11"
                 />
-                <p className="text-[9px] font-bold text-[#98A7AA] uppercase">Este e-mail poderÃ¡ acessar pelo Google se o status estiver ativo.</p>
+                <p className="text-[9px] font-bold text-[#98A7AA] uppercase">O e-mail não cria nem vincula uma conta Firebase automaticamente.</p>
               </div>
 
-              <div className="space-y-2">
-                <Label className="text-[10px] font-black uppercase text-[#98A7AA] tracking-widest">Senha de Acesso (PIN 4 Dígitos)</Label>
-                <Input 
-                  placeholder="Ex: 1234" 
-                  maxLength={4}
-                  value={newMember.pin} 
-                  onChange={(e) => setNewMember({...newMember, pin: e.target.value.replace(/\D/g, '')})}
-                  className="border-[#D2D7DB] font-mono font-bold h-11 text-center text-lg tracking-widest"
-                />
-              </div>
-              
               <div className="space-y-2">
                 <Label className="text-[10px] font-black uppercase text-[#98A7AA] tracking-widest">Perfil de Privilégios</Label>
                 <Select value={newMember.profile} onValueChange={(v) => setNewMember({...newMember, profile: v})}>
@@ -480,19 +418,9 @@ export default function EquipePage() {
                   onChange={(e) => setEditFormData({...editFormData, email: e.target.value.trim().toLowerCase()})}
                   className="border-[#D2D7DB] font-bold lowercase h-11"
                 />
-                <p className="text-[9px] font-bold text-[#98A7AA] uppercase">Colaboradores ativos com este e-mail podem entrar pelo Google.</p>
+                <p className="text-[9px] font-bold text-[#98A7AA] uppercase">Alterar o e-mail não modifica o vínculo individual de autenticação.</p>
               </div>
 
-              <div className="space-y-2">
-                <Label className="text-[10px] font-black uppercase text-[#98A7AA] tracking-widest">Senha de Acesso (PIN 4 Dígitos)</Label>
-                <Input 
-                  maxLength={4}
-                  value={editFormData.pin} 
-                  onChange={(e) => setEditFormData({...editFormData, pin: e.target.value.replace(/\D/g, '')})}
-                  className="border-[#D2D7DB] font-mono font-bold h-11 text-center text-lg tracking-widest"
-                />
-              </div>
-              
               <div className="space-y-2">
                 <Label className="text-[10px] font-black uppercase text-[#98A7AA] tracking-widest">Nível de Acesso</Label>
                 <Select value={editFormData.profile} onValueChange={(v) => setEditFormData({...editFormData, profile: v})}>
