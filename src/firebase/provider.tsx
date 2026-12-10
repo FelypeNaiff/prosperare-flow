@@ -2,9 +2,10 @@
 
 import React, { createContext, useContext, ReactNode, useMemo, useState, useEffect } from 'react';
 import { FirebaseApp } from 'firebase/app';
-import { Firestore, doc, setDoc } from 'firebase/firestore';
+import { Firestore } from 'firebase/firestore';
 import { Auth, User, onAuthStateChanged } from 'firebase/auth';
 import { auth as authInstance, firestore as firestoreInstance, firebaseApp as appInstance } from './init';
+import { fetchOperationalIdentity } from '@/lib/auth/client-identity';
 
 interface UserAuthState {
   user: User | null;
@@ -20,8 +21,6 @@ export interface FirebaseContextState extends UserAuthState {
   firebaseApp: FirebaseApp | null;
   firestore: Firestore | null;
   auth: Auth | null;
-  setSelectedUser: (user: any) => void;
-  logoutSelectedUser: () => void;
 }
 
 export const FirebaseContext = createContext<FirebaseContextState | undefined>(undefined);
@@ -37,61 +36,39 @@ export const FirebaseProvider: React.FC<{ children: ReactNode }> = ({ children }
   });
 
   useEffect(() => {
-    // 1. Carregar colaborador persistido do localStorage (Identidade Operacional)
-    const saved = localStorage.getItem('prosperare_selected_user');
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        setState(prev => ({ ...prev, selectedUser: parsed }));
-      } catch (e) {
-        localStorage.removeItem('prosperare_selected_user');
-      }
-    }
+    localStorage.removeItem('prosperare_selected_user');
 
-    // 2. Ouvinte de Autenticação (Acesso Mestre)
     const authStartupTimeout = window.setTimeout(() => {
       setState(prev => prev.isAuthChecking ? {
         ...prev, isUserLoading: false, isAuthChecking: false, userLoaded: true,
       } : prev);
     }, 5000);
 
-    const unsubscribeAuth = onAuthStateChanged(authInstance, (firebaseUser) => {
+    const unsubscribeAuth = onAuthStateChanged(authInstance, async (firebaseUser) => {
       window.clearTimeout(authStartupTimeout);
       if (firebaseUser) {
-        // Provisionamento automático para administradores semente
-        const seedAdmins = [
-          'pscsucesso@gmail.com', 
-          'felypenaiff01@gmail.com', 
-          'thalyssonluiz@gmail.com',
-          'cpgama79@gmail.com',
-          'marrypassosmarques@gmail.com',
-          'thalyssonluiz20@gmail.com'
-        ];
-        if (seedAdmins.includes(firebaseUser.email || "")) {
-          const name = firebaseUser.email?.includes('felype') ? 'FELYPE NAIFF' : 
-                       firebaseUser.email?.includes('thalysson') ? 'THALYSSON LUIZ' : 
-                       firebaseUser.email?.includes('cpgama79') ? 'CP GAMA' :
-                       firebaseUser.email?.includes('marrypassosmarques') ? 'MARRY PASSOS' : 'ADMINISTRADOR GERAL';
-          
-          const userRef = doc(firestoreInstance, "users", firebaseUser.uid);
-          setDoc(userRef, {
-            id: firebaseUser.uid,
-            fullName: name,
-            email: firebaseUser.email,
-            profile: 'ADMINISTRADOR',
-            status: 'ATIVO',
-            createdAt: new Date().toISOString()
-          }, { merge: true });
+        try {
+          const identity = await fetchOperationalIdentity(firebaseUser);
+          setState(prev => ({
+            ...prev,
+            user: firebaseUser,
+            userData: identity,
+            selectedUser: identity,
+            isUserLoading: false,
+            isAuthChecking: false,
+            userLoaded: true,
+          }));
+        } catch {
+          setState(prev => ({
+            ...prev,
+            user: firebaseUser,
+            userData: null,
+            selectedUser: null,
+            isUserLoading: false,
+            isAuthChecking: false,
+            userLoaded: true,
+          }));
         }
-
-        setState(prev => ({
-          ...prev,
-          user: firebaseUser,
-          userData: { email: firebaseUser.email, uid: firebaseUser.uid },
-          isUserLoading: false,
-          isAuthChecking: false,
-          userLoaded: true,
-        }));
       } else {
         setState(prev => ({
           ...prev,
@@ -112,28 +89,13 @@ export const FirebaseProvider: React.FC<{ children: ReactNode }> = ({ children }
     return () => { window.clearTimeout(authStartupTimeout); unsubscribeAuth(); };
   }, []);
 
-  const setSelectedUser = (collab: any) => {
-    setState(prev => ({ ...prev, selectedUser: collab }));
-    if (collab) {
-      localStorage.setItem('prosperare_selected_user', JSON.stringify(collab));
-    } else {
-      localStorage.removeItem('prosperare_selected_user');
-    }
-  };
-
-  const logoutSelectedUser = () => {
-    setSelectedUser(null);
-  };
-
   const contextValue = useMemo((): FirebaseContextState => {
     return {
       areServicesAvailable: true,
       firebaseApp: appInstance,
       firestore: firestoreInstance,
       auth: authInstance,
-      ...state,
-      setSelectedUser,
-      logoutSelectedUser
+      ...state
     };
   }, [state]);
 
@@ -155,8 +117,8 @@ export const useFirestore = () => firestoreInstance;
 export const useFirebaseApp = () => appInstance;
 
 export const useUser = () => {
-  const { user, userData, selectedUser, isUserLoading, isAuthChecking, userLoaded, setSelectedUser, logoutSelectedUser } = useFirebase();
-  return { user, userData, selectedUser, isUserLoading, isAuthChecking, userLoaded, setSelectedUser, logoutSelectedUser };
+  const { user, userData, selectedUser, isUserLoading, isAuthChecking, userLoaded } = useFirebase();
+  return { user, userData, selectedUser, isUserLoading, isAuthChecking, userLoaded };
 };
 
 export function useMemoFirebase<T>(factory: () => T, deps: React.DependencyList): T {
