@@ -114,7 +114,7 @@ export default function MobileDemandasPage() {
       dueDate: newTicket.dueDate || null,
       status: 'novo',
       restrita: newTicket.isRestricted,
-      criadorId: user?.uid || "",
+      criadorId: userData?.id || "",
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     }

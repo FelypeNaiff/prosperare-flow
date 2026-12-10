@@ -27,14 +27,20 @@ async function verifyRequestToken(request: Request) {
 
 export async function resolveIdentityForToken(token: DecodedIdToken) {
   const candidates: OperationalUserCandidate[] = [];
-  const directSnapshot = await adminDb.collection("users").doc(token.uid).get();
-  if (directSnapshot.exists) {
-    candidates.push({ id: directSnapshot.id, data: directSnapshot.data() || {} });
-  }
-
-  const linkedSnapshot = await adminDb.collection("users").where("authUid", "==", token.uid).limit(2).get();
-  for (const document of linkedSnapshot.docs) {
-    candidates.push({ id: document.id, data: document.data() });
+  const linkSnapshot = await adminDb.collection("authIdentityLinks").doc(token.uid).get();
+  if (linkSnapshot.exists) {
+    const operationalUserId = String(linkSnapshot.data()?.operationalUserId || "").trim();
+    if (operationalUserId) {
+      const linkedUser = await adminDb.collection("users").doc(operationalUserId).get();
+      if (linkedUser.exists) {
+        candidates.push({ id: linkedUser.id, data: linkedUser.data() || {} });
+      }
+    }
+  } else {
+    const directSnapshot = await adminDb.collection("users").doc(token.uid).get();
+    if (directSnapshot.exists) {
+      candidates.push({ id: directSnapshot.id, data: directSnapshot.data() || {} });
+    }
   }
 
   try {

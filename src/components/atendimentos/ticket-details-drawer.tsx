@@ -49,7 +49,7 @@ import {
 
 export function TicketDetailsDrawer({ open, onOpenChange, ticket, clients, team, templates }: any) {
   const firestore = useFirestore()
-  const { user } = useUser()
+  const { user, userData } = useUser()
   const [isSaving, setIsSaving] = useState(false)
   const [localData, setLocalData] = useState({
     title: "",
@@ -178,7 +178,7 @@ export function TicketDetailsDrawer({ open, onOpenChange, ticket, clients, team,
     const commentData = {
       id: commentId,
       text: newComment,
-      userId: user?.uid,
+      userId: userData?.id,
       userName: user?.displayName || "Usuário",
       createdAt: new Date().toISOString()
     }
@@ -390,7 +390,7 @@ export function TicketDetailsDrawer({ open, onOpenChange, ticket, clients, team,
                      </div>
                   ) : (
                     (comments || []).map((comment: any) => {
-                      const isMe = comment.userId === user?.uid;
+                      const isMe = comment.userId === userData?.id;
                       return (
                         <div key={comment.id} className={cn("flex flex-col gap-1", isMe ? "items-end" : "items-start")}>
                           <div className={cn(

@@ -34,6 +34,8 @@ const users = {
   clientB: { fullName: "CLIENTE B", profile: "CLIENTE", status: "ATIVO", cnpj: "222", allowedCnpjs: ["222"] },
 };
 
+const authUids = Object.fromEntries(Object.keys(users).map((id) => [id, `auth-${id}`])) as Record<keyof typeof users, string>;
+
 before(async () => {
   environment = await initializeTestEnvironment({
     projectId: "demo-prosperare-flow",
@@ -45,7 +47,11 @@ beforeEach(async () => {
   await environment.clearFirestore();
   await environment.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
-    for (const [id, data] of Object.entries(users)) await setDoc(doc(db, "users", id), { id, ...data });
+    for (const [id, data] of Object.entries(users)) {
+      const authUid = authUids[id as keyof typeof users];
+      await setDoc(doc(db, "users", id), { id, authUid, ...data });
+      await setDoc(doc(db, "authIdentityLinks", authUid), { operationalUserId: id });
+    }
     await Promise.all([
       setDoc(doc(db, "clients", "company-a"), { cnpj: "111", corporateName: "EMPRESA A" }),
       setDoc(doc(db, "clients", "company-b"), { cnpj: "222", corporateName: "EMPRESA B" }),
@@ -69,7 +75,11 @@ beforeEach(async () => {
 after(async () => environment.cleanup());
 
 function dbFor(uid: keyof typeof users) {
-  return environment.authenticatedContext(uid).firestore();
+  return environment.authenticatedContext(authUids[uid]).firestore();
+}
+
+function dbForAuthUid(authUid: string) {
+  return environment.authenticatedContext(authUid).firestore();
 }
 
 test("administrador acessa módulos operacionais autorizados", async () => {
@@ -94,6 +104,23 @@ test("homônimos e referência histórica por nome não concedem acesso", async 
 
 test("usuário inativo não acessa nem processo geral", async () => {
   await assertFails(getDoc(doc(dbFor("inactive"), "processes", "general")));
+});
+
+test("conta sem ponteiro, ponteiro falsificado e vínculo duplicado falham fechados", async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "authIdentityLinks", "auth-forged"), { operationalUserId: "staffA" });
+    await setDoc(doc(db, "authIdentityLinks", "auth-duplicate"), { operationalUserId: "staffA" });
+  });
+  await assertFails(getDoc(doc(dbForAuthUid("auth-unlinked"), "processes", "general")));
+  await assertFails(getDoc(doc(dbForAuthUid("auth-forged"), "processes", "own")));
+  await assertFails(getDoc(doc(dbForAuthUid("auth-duplicate"), "processes", "own")));
+});
+
+test("ponteiros de identidade não podem ser lidos nem alterados pelo SDK cliente", async () => {
+  const link = doc(dbFor("admin"), "authIdentityLinks", authUids.admin);
+  await assertFails(getDoc(link));
+  await assertFails(updateDoc(link, { operationalUserId: "staffA" }));
 });
 
 test("cliente lê somente empresa vinculada", async () => {
@@ -221,6 +248,19 @@ test("consulta composta de demandas exclui demanda privada de outro UID", async 
 
 test("usuário não altera o próprio perfil", async () => {
   await assertFails(updateDoc(doc(dbFor("staffA"), "users", "staffA"), { profile: "ADMINISTRADOR" }));
+});
+
+test("administrador não vincula authUid pelo SDK cliente", async () => {
+  await assertFails(updateDoc(doc(dbFor("admin"), "users", "staffA"), { authUid: authUids.admin }));
+});
+
+test("board_configs é legível pela equipe e gravável somente por perfil de configuração", async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "board_configs", "legalizacoes"), { columns: [] });
+  });
+  await assertSucceeds(getDoc(doc(dbFor("staffA"), "board_configs", "legalizacoes")));
+  await assertFails(updateDoc(doc(dbFor("staffA"), "board_configs", "legalizacoes"), { columns: [{ id: "x" }] }));
+  await assertSucceeds(updateDoc(doc(dbFor("supervisor"), "board_configs", "legalizacoes"), { columns: [{ id: "x" }] }));
 });
 
 test("acesso direto pelo SDK continua sujeito às regras", async () => {

@@ -5,12 +5,41 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function hasIdentityLink() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/authIdentityLinks/$(request.auth.uid));
+    }
+
+    function identityLink() {
+      return get(/databases/$(database)/documents/authIdentityLinks/$(request.auth.uid)).data;
+    }
+
+    function hasLegacyIdentity() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && (
+          !('authUid' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+          || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.authUid == request.auth.uid
+        );
+    }
+
+    function operationalUserId() {
+      return hasIdentityLink() ? identityLink().operationalUserId : request.auth.uid;
+    }
+
+    function hasLinkedIdentity() {
+      return hasIdentityLink()
+        && identityLink().operationalUserId is string
+        && exists(/databases/$(database)/documents/users/$(identityLink().operationalUserId))
+        && get(/databases/$(database)/documents/users/$(identityLink().operationalUserId)).data.authUid == request.auth.uid;
+    }
+
     function hasUser() {
-      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+      return hasLinkedIdentity() || (!hasIdentityLink() && hasLegacyIdentity());
     }
 
     function user() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return get(/databases/$(database)/documents/users/$(operationalUserId())).data;
     }
 
     function activeUser() {
@@ -58,22 +87,26 @@ service cloud.firestore {
     }
 
     function processVisible(data) {
+      let currentUserId = operationalUserId();
       return administrator() || (
         activeStaff() && (
-          data.responsavelId == request.auth.uid
-          || data.auxiliarId == request.auth.uid
+          data.responsavelId == currentUserId
+          || data.auxiliarId == currentUserId
           || data.responsavelId == 'Geral'
         )
       );
     }
 
+    function staffTaskVisible(data) {
+      let currentUserId = operationalUserId();
+      return data.restrita == false
+        || data.criadorId == currentUserId
+        || data.responsibleId == currentUserId;
+    }
+
     function taskVisible(data) {
       return administrator() || (
-        activeStaff() && (
-          data.restrita == false
-          || data.criadorId == request.auth.uid
-          || data.responsibleId == request.auth.uid
-        )
+        activeStaff() && staffTaskVisible(data)
       ) || (
         allowedClientCnpj(data.clientId)
         && data.origem == 'PORTAL_CLIENTE'
@@ -81,8 +114,15 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow read: if activeStaff() || (activeUser() && request.auth.uid == userId);
-      allow create, update, delete: if administrator();
+      allow read: if activeStaff() || (activeUser() && operationalUserId() == userId);
+      allow create: if administrator() && !('authUid' in request.resource.data);
+      allow update: if administrator()
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['authUid']);
+      allow delete: if administrator();
+    }
+
+    match /authIdentityLinks/{authUid} {
+      allow read, write: if false;
     }
 
     match /accessProfiles/{profileId} {
@@ -134,7 +174,7 @@ service cloud.firestore {
       );
       allow create: if activeStaff()
         && request.resource.data.id == logId
-        && request.resource.data.actorId == request.auth.uid
+        && request.resource.data.actorId == operationalUserId()
         && request.resource.data.processId is string
         && exists(/databases/$(database)/documents/processes/$(request.resource.data.processId))
         && processVisible(get(/databases/$(database)/documents/processes/$(request.resource.data.processId)).data);
@@ -145,7 +185,7 @@ service cloud.firestore {
       allow read: if taskVisible(resource.data);
       allow create: if (
         activeStaff()
-        && request.resource.data.criadorId == request.auth.uid
+        && request.resource.data.criadorId == operationalUserId()
         && validActiveStaff(request.resource.data.responsibleId)
         && request.resource.data.restrita is bool
       ) || (
@@ -153,10 +193,10 @@ service cloud.firestore {
         && request.resource.data.origem == 'PORTAL_CLIENTE'
         && request.resource.data.responsibleId == 'Geral'
       );
-      allow update: if taskVisible(resource.data) && (
-        administrator()
+      allow update: if administrator()
         || (
           activeStaff()
+          && staffTaskVisible(resource.data)
           && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
             'id', 'clientId', 'criadorId', 'createdAt', 'origem'
           ])
@@ -168,7 +208,7 @@ service cloud.firestore {
           )
           && (
             request.resource.data.restrita == resource.data.restrita
-            || resource.data.criadorId == request.auth.uid
+            || resource.data.criadorId == operationalUserId()
             || operationalManager()
           )
         )
@@ -176,14 +216,13 @@ service cloud.firestore {
           allowedClientCnpj(resource.data.clientId)
           && resource.data.origem == 'PORTAL_CLIENTE'
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['notes', 'status', 'updatedAt'])
-        )
-      );
+        );
       allow delete: if administrator();
 
       match /comments/{commentId} {
         allow read: if taskVisible(get(/databases/$(database)/documents/tasks/$(taskId)).data);
         allow create: if taskVisible(get(/databases/$(database)/documents/tasks/$(taskId)).data)
-          && request.resource.data.userId == request.auth.uid;
+          && request.resource.data.userId == operationalUserId();
         allow update, delete: if administrator();
       }
     }
@@ -197,7 +236,7 @@ service cloud.firestore {
       );
       allow create: if activeStaff()
         && request.resource.data.id == logId
-        && request.resource.data.actorId == request.auth.uid
+        && request.resource.data.actorId == operationalUserId()
         && request.resource.data.taskId is string
         && (
           (
@@ -222,7 +261,7 @@ service cloud.firestore {
     }
 
     match /notifications/{notificationId} {
-      allow read, update, delete: if activeStaff() || (activeUser() && resource.data.userId == request.auth.uid);
+      allow read, update, delete: if activeStaff() || (activeUser() && resource.data.userId == operationalUserId());
       allow create: if activeStaff() && validActiveStaff(request.resource.data.userId);
     }
 
@@ -230,7 +269,7 @@ service cloud.firestore {
       allow read: if financialStaff();
       allow create: if financialStaff()
         && request.resource.data.id == logId
-        && request.resource.data.actorId == request.auth.uid;
+        && request.resource.data.actorId == operationalUserId();
       allow update, delete: if false;
     }
 
@@ -240,6 +279,10 @@ service cloud.firestore {
     match /obligation_groups/{documentId} { allow read, create, update, delete: if operationalManager(); }
     match /officeSettings/{documentId} { allow read, create, update, delete: if configurationStaff(); }
     match /settings/{documentId} { allow read, create, update, delete: if configurationStaff(); }
+    match /board_configs/{documentId} {
+      allow read: if activeStaff();
+      allow create, update, delete: if configurationStaff();
+    }
 
     match /alvaras/{documentId} { allow read, create, update, delete: if activeStaff(); }
     match /analisesFiscais/{documentId} { allow read, create, update, delete: if activeStaff(); }

@@ -1,6 +1,7 @@
 import { collection, or, orderBy, query, where, type DocumentData, type Firestore, type Query } from "firebase/firestore";
 
 type AuthProfile = {
+  operationalUserId?: string;
   uid?: string;
   id?: string;
   profile?: string;
@@ -9,7 +10,7 @@ type AuthProfile = {
 } | null | undefined;
 
 function identity(profile: AuthProfile) {
-  const uid = String(profile?.uid || profile?.id || "").trim();
+  const uid = String(profile?.operationalUserId || profile?.id || "").trim();
   const role = String(profile?.profile || profile?.role || "").trim().toUpperCase();
   const active = String(profile?.status || "").trim().toUpperCase() === "ATIVO";
   return { uid, role, active, administrator: role === "ADMINISTRADOR" || role === "SÓCIO" };

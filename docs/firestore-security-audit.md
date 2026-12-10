@@ -13,7 +13,7 @@ O arquivo `firebase.json` aponta para `firestore.rules`, mas rollouts do App Hos
 
 ## Modelo de identidade
 
-O Firestore somente reconhece `request.auth.uid`. A identidade operacional armazenada em `localStorage` não é confiável para autorização. O provider passa a carregar `users/{request.auth.uid}` e as consultas protegidas usam esse UID. A seleção visual de colaborador não concede permissões.
+O Firestore reconhece `request.auth.uid` e o resolve por `authIdentityLinks/{authUid}` para um cadastro `users/{operationalUserId}` recíproco e ativo. A identidade armazenada no navegador não participa da autorização. Processos, demandas e auditorias continuam registrando o ID operacional estável.
 
 ## Matriz de permissões
 
@@ -23,7 +23,7 @@ O Firestore somente reconhece `request.auth.uid`. A identidade operacional armaz
 | `accessProfiles` | leitura e gestão | leitura | negado | não limitado |
 | `clients` | CRUD | leitura/criação/edição; exclusão apenas por Supervisor | somente CNPJ em `cnpj`/`allowedCnpjs` | não limitado |
 | `processes` | CRUD | leitura por UID/Geral; criação para cliente existente; edição sem trocar empresa/origem; transferência apenas por Supervisor ou Contador/Gestor; sem exclusão | negado | não limitado |
-| `processAuditLogs` | leitura/criação | cria somente para processo visível, com `actorId` igual ao UID autenticado; imutável | negado | não limitado |
+| `processAuditLogs` | leitura/criação | cria somente para processo visível, com `actorId` igual ao ID operacional resolvido; imutável | negado | não limitado |
 | `tasks` | CRUD | demanda pública ou UID criador/responsável; empresa/criador/origem imutáveis; transferência apenas por Supervisor ou Contador/Gestor | somente demanda `PORTAL_CLIENTE` da empresa vinculada | não limitado |
 | `tasks/*/comments` | CRUD | leitura em tarefa visível; cria com próprio UID | conforme tarefa visível | não limitado |
 | `taskAuditLogs` | leitura/criação | cria somente para demanda visível, com `actorId` igual ao UID autenticado; imutável | negado | não limitado |
@@ -31,7 +31,8 @@ O Firestore somente reconhece `request.auth.uid`. A identidade operacional armaz
 | `clientAccesses` | CRUD | somente Supervisor ou Contador/Gestor | negado | não limitado |
 | `notifications` | CRUD | CRUD operacional | próprio UID | não limitado |
 | `contracts`, `payables`, `receivables` | CRUD | somente Contador/Gestor | negado | não limitado |
-| `financeAuditLogs` | leitura/criação imutável | somente Contador/Gestor, com UID autenticado | negado | não limitado |
+| `financeAuditLogs` | leitura/criação imutável | somente Contador/Gestor, com ID operacional resolvido | negado | não limitado |
+| `board_configs` | leitura e gestão | leitura; gestão por Supervisor | negado | não limitado |
 | `obligation_groups`, `officeSettings`, `settings` | CRUD | somente Supervisor ou Contador/Gestor | negado | não limitado |
 | Demais operacionais inventariadas | CRUD | CRUD operacional | negado | não limitado |
 | Coleções fiscais Contora | negado no SDK cliente | negado | negado | rotas server-side autorizadas |
@@ -52,8 +53,9 @@ Coleções operacionais inventariadas: `alvaras`, `analisesFiscais`, `certidoes`
 
 ## Validação local
 
-- 24 testes de regras executados contra o Firestore Emulator com SDK cliente e dados fictícios.
-- 68 testes unitários existentes aprovados.
+- 28 testes de regras executados contra o Firestore Emulator com SDK cliente e dados fictícios.
+- 3 testes integrados de Auth, Firestore, resolução por ponteiro e rotas fiscais executados nos Emulators.
+- 75 testes unitários existentes aprovados.
 - TypeScript, build Next.js e `git diff --check` aprovados.
 - Nenhuma regra foi publicada e nenhum dado oficial foi lido ou alterado pelos testes.
 
@@ -84,6 +86,6 @@ As rotas fiscais usam `firebase-admin` no servidor e não são submetidas às re
 - Coleções operacionais sem vínculo empresarial explícito continuam disponíveis para todos os funcionários ativos. Segregação interna adicional exige adicionar `companyId`/departamento aos documentos e às consultas.
 - Exclusão da identidade operacional baseada em `localStorage` requer evolução posterior da experiência de seleção; ela deixou de ser fonte de autorização, mas ainda influencia apresentação.
 - As permissões editáveis de `accessProfiles` não podem ser consultadas por nome dentro das regras, e o documento `users/{uid}` não possui `accessProfileId` nem permissões efetivas materializadas. As regras aplicam somente os perfis padrão comprovados no código. Para customização segura, é necessário gravar um identificador estável de perfil ou claims/permissões no usuário autenticado.
-- O FLOW ainda permite selecionar uma identidade operacional em `localStorage` diferente da conta Firebase autenticada. As regras sempre aplicam o UID autenticado; enquanto houver contas Firebase compartilhadas, não existe isolamento comprovável entre os colaboradores que compartilham essa conta.
+- Contas Firebase compartilhadas continuam incompatíveis com responsabilização individual. A interface não permite mais selecionar outra identidade, mas cada colaborador ainda precisa de conta Auth própria e vínculo administrativo recíproco antes da adoção.
 - Os documentos operacionais e financeiros não possuem vínculo de escritório/tenant uniforme. Por isso, foi possível bloquear clientes entre si e preservar `clienteId` em processos/demandas, mas não segmentar funcionários por empresa sem decisão de negócio e migração de dados.
 - Os registros de auditoria agora são imutáveis e exigem o UID autenticado, porém nem toda mutação antiga cria obrigatoriamente um log na mesma operação. Garantia de auditoria atômica exige IDs determinísticos ou uma rota server-side que escreva dado e log em conjunto.

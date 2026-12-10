@@ -153,7 +153,7 @@ export default function AtendimentosPage() {
       dueDate: newTicket.dueDate || null,
       status: 'novo',
       restrita: newTicket.isRestricted,
-      criadorId: user?.uid || "",
+      criadorId: selectedUser?.id || "",
       createdAt,
       updatedAt: createdAt
     }
@@ -182,7 +182,7 @@ export default function AtendimentosPage() {
         id: auditRef.id,
         taskId: id,
         action: "TASK_CREATED",
-        actorId: user?.uid || null,
+        actorId: selectedUser?.id || null,
         actorName: selectedUser?.fullName || "Sistema",
         occurredAt: createdAt,
         newValue: { status: "novo", responsibleId: newTicket.responsibleId }
@@ -220,7 +220,7 @@ export default function AtendimentosPage() {
         id: auditRef.id,
         taskId: id,
         action: "STATUS_CHANGED",
-        actorId: user?.uid || null,
+        actorId: selectedUser?.id || null,
         actorName: selectedUser?.fullName || "Sistema",
         occurredAt,
         previousValue: ticket.status || null,
@@ -250,7 +250,7 @@ export default function AtendimentosPage() {
         id: auditRef.id,
         taskId: id,
         action: "TASK_DELETED",
-        actorId: user?.uid || null,
+        actorId: selectedUser?.id || null,
         actorName: selectedUser?.fullName || "Sistema",
         occurredAt,
         previousValue: { title: ticket.title || null, status: ticket.status || null, responsibleId: ticket.responsibleId || null }

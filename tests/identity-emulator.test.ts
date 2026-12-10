@@ -27,12 +27,19 @@ before(async () => {
     adminDb.collection("users").doc("inactive-user").set({ authUid: "auth-inactive", status: "INATIVO", profile: "ASSISTENTE" }),
     adminDb.collection("users").doc("client-user").set({ authUid: "auth-client", status: "ATIVO", profile: "CLIENTE", allowedCnpjs: ["00000000000100"] }),
     adminDb.collection("users").doc("conflict-a").set({ authUid: "auth-conflict", status: "ATIVO", profile: "ASSISTENTE" }),
-    adminDb.collection("users").doc("conflict-b").set({ authUid: "auth-conflict", status: "ATIVO", profile: "ASSISTENTE" }),
+    adminDb.collection("users").doc("conflict-b").set({ authUid: "auth-other", status: "ATIVO", profile: "ASSISTENTE" }),
+    adminDb.collection("authIdentityLinks").doc("auth-admin").set({ operationalUserId: "operational-admin" }),
+    adminDb.collection("authIdentityLinks").doc("auth-a").set({ operationalUserId: "employee-a" }),
+    adminDb.collection("authIdentityLinks").doc("auth-b").set({ operationalUserId: "employee-b" }),
+    adminDb.collection("authIdentityLinks").doc("auth-inactive").set({ operationalUserId: "inactive-user" }),
+    adminDb.collection("authIdentityLinks").doc("auth-client").set({ operationalUserId: "client-user" }),
+    adminDb.collection("authIdentityLinks").doc("auth-conflict").set({ operationalUserId: "conflict-b" }),
   ]);
 });
 
 after(async () => {
   await Promise.all(operationalIds.map((id) => adminDb.collection("users").doc(id).delete()));
+  await Promise.all(authUids.map((uid) => adminDb.collection("authIdentityLinks").doc(uid).delete()));
   await Promise.all(authUids.map((uid) => adminAuth.deleteUser(uid)));
 });
 
@@ -48,7 +55,7 @@ test("emulador resolve administrador, funcionário homônimo e cliente individua
   assert.equal(client.profile, "CLIENTE");
 });
 
-test("emulador bloqueia inativo, conta sem vínculo e vínculo duplicado", async () => {
+test("emulador bloqueia inativo, conta sem vínculo e ponteiro sem reciprocidade", async () => {
   await assert.rejects(() => resolveIdentityForToken({ uid: "auth-inactive" } as never), AuthenticatedIdentityError);
   await assert.rejects(() => resolveIdentityForToken({ uid: "auth-unlinked" } as never), AuthenticatedIdentityError);
   await assert.rejects(() => resolveIdentityForToken({ uid: "auth-conflict" } as never), AuthenticatedIdentityError);

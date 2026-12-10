@@ -2,24 +2,25 @@
 
 ## Autoridade escolhida
 
-O documento operacional continua em `users/{operationalUserId}` para preservar processos, demandas, auditorias e responsabilidades existentes. O campo opcional `authUid` cria o vínculo individual com Firebase Authentication. Nome e e-mail não são usados para vinculação automática.
+O documento operacional continua em `users/{operationalUserId}` para preservar processos, demandas, auditorias e responsabilidades existentes. O vínculo individual usa `authIdentityLinks/{authUid}.operationalUserId` e exige reciprocidade em `users/{operationalUserId}.authUid`. Nome e e-mail não são usados para vinculação automática.
 
 Durante a transição, um documento legado em `users/{authUid}` sem o campo `authUid` permanece aceito como contingência. Essa compatibilidade não cria documentos, não altera perfil e não concede acesso por PIN.
 
 ## Resolução
 
 1. O servidor valida o ID token e revogação da conta Firebase.
-2. Busca `users/{authUid}` para compatibilidade legada.
-3. Busca no máximo dois documentos com `authUid == token.uid`.
-4. Zero vínculos, múltiplos vínculos ou usuário inativo são bloqueados.
-5. A resposta remove PIN, senha e hashes e usa `Cache-Control: private, no-store`.
-6. O navegador recebe uma única identidade resolvida e não pode substituí-la por outro usuário.
+2. Busca o ponteiro `authIdentityLinks/{authUid}`.
+3. Carrega exatamente `users/{operationalUserId}` e exige `authUid` recíproco.
+4. Sem ponteiro, aceita apenas a contingência legada `users/{authUid}` sem vínculo conflitante.
+5. Ponteiro ausente, falsificado, não recíproco ou usuário inativo é bloqueado.
+6. A resposta remove PIN, senha e hashes e usa `Cache-Control: private, no-store`.
+7. O navegador recebe uma única identidade resolvida e não pode substituí-la por outro usuário.
 
-## Compatibilidade com a branch de regras
+## Compatibilidade com as regras
 
-A branch `codex/firestore-security-audit` atualmente resolve `users/{request.auth.uid}`. Ela é compatível apenas com a contingência legada em que o ID do documento já é o Auth UID. Antes de publicar as regras com documentos `users/{operationalUserId}`, a função `user()` deverá resolver um ponteiro imutável e administrativo, ou validar um claim com `operationalUserId`, e confirmar que `users/{operationalUserId}.authUid == request.auth.uid`.
+As regras resolvem o ponteiro pelo Auth UID, confirmam a reciprocidade no cadastro operacional e usam o ID operacional em Processos, Demandas, notificações e auditorias. Leituras e escritas diretas em `authIdentityLinks` são negadas ao Web SDK; o provisionamento futuro deve ocorrer por procedimento administrativo via Admin SDK.
 
-O Firestore Rules não executa consulta por campo para localizar `authUid`. Portanto, não se deve publicar a política supondo que `where("authUid", "==", request.auth.uid)` esteja disponível nas regras. A decisão entre claim e documento-pointeiro precisa ser revisada junto da matriz de migração; nenhuma dessas estruturas é criada nesta etapa.
+Custom claims não foram escolhidos porque exigiriam mutação no Firebase Authentication, renovação de token e duplicariam dados de perfil no token. O ponteiro revogável é a alteração mínima compatível com IDs operacionais legados. Um segundo Auth UID apontando para o mesmo usuário falha porque não satisfaz `users/{operationalUserId}.authUid == request.auth.uid`.
 
 ## Preparação de produção ainda necessária
 

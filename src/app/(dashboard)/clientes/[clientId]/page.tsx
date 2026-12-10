@@ -54,7 +54,7 @@ export default function DetalhesClientePage() {
   const params = useParams()
   const router = useRouter()
   const firestore = useFirestore()
-  const { user, userData } = useUser()
+  const { userData } = useUser()
   const clientId = params.clientId as string
   const [isEditOpen, setIsEditOpen] = useState(false)
   const [isGenerating, setIsGenerating] = useState(false)
@@ -112,7 +112,7 @@ export default function DetalhesClientePage() {
             dueDate: new Date(currentYear, currentMonth - 1, parseInt(process.dueDay) || 20).toISOString(),
             responsibleId: client.accountingContactUserId || "Geral",
             restrita: false,
-            criadorId: user?.uid || "",
+            criadorId: userData?.id || "",
           }
 
           addDocumentNonBlocking(collection(firestore, "tasks"), newTask)
