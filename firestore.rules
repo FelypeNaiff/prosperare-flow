@@ -14,17 +14,8 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/authIdentityLinks/$(request.auth.uid)).data;
     }
 
-    function hasLegacyIdentity() {
-      return signedIn()
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && (
-          !('authUid' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
-          || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.authUid == request.auth.uid
-        );
-    }
-
     function operationalUserId() {
-      return hasIdentityLink() ? identityLink().operationalUserId : request.auth.uid;
+      return identityLink().operationalUserId;
     }
 
     function hasLinkedIdentity() {
@@ -35,7 +26,7 @@ service cloud.firestore {
     }
 
     function hasUser() {
-      return hasLinkedIdentity() || (!hasIdentityLink() && hasLegacyIdentity());
+      return hasLinkedIdentity();
     }
 
     function user() {

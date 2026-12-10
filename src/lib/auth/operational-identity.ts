@@ -25,7 +25,7 @@ export function resolveOperationalIdentity(authUid: string, candidates: Operatio
   const uniqueCandidates = new Map(candidates.map((candidate) => [candidate.id, candidate]));
   const eligible = [...uniqueCandidates.values()].filter((candidate) => {
     const linkedUid = String(candidate.data.authUid || "").trim();
-    return linkedUid === authUid || (!linkedUid && candidate.id === authUid);
+    return linkedUid === authUid;
   });
 
   if (eligible.length === 0) {

@@ -45,15 +45,14 @@ test("vínculo duplicado é bloqueado sem escolher por nome ou e-mail", () => {
   );
 });
 
-test("documento legado users/authUid preserva contingência sem PIN", () => {
-  const identity = resolveOperationalIdentity("legacy-admin", [{
-    id: "legacy-admin",
-    data: { status: "ATIVO", profile: "ADMINISTRADOR", pin: "1234", internalSecret: "hidden" },
-  }]);
-  const safe = sanitizeOperationalIdentity(identity);
-  assert.equal(safe.id, "legacy-admin");
-  assert.equal("pin" in safe, false);
-  assert.equal("internalSecret" in safe, false);
+test("documento users/authUid sem vínculo explícito não concede contingência", () => {
+  assert.throws(
+    () => resolveOperationalIdentity("legacy-admin", [{
+      id: "legacy-admin",
+      data: { status: "ATIVO", profile: "ADMINISTRADOR", pin: "1234", internalSecret: "hidden" },
+    }]),
+    (error) => error instanceof OperationalIdentityError && error.code === "NOT_LINKED",
+  );
 });
 
 test("navegador não pode selecionar identidade de outro funcionário", () => {
@@ -70,4 +69,24 @@ test("perfil CLIENTE é preservado para o Portal", () => {
   }]);
   assert.equal(identity.profile, "CLIENTE");
   assert.deepEqual(identity.allowedCnpjs, ["00000000000100"]);
+});
+
+test("login não promove automaticamente conta sem perfil autorizado", () => {
+  assert.throws(
+    () => resolveOperationalIdentity("new-auth", [{
+      id: "new-auth",
+      data: { status: "ATIVO", fullName: "NOVO ACESSO" },
+    }]),
+    (error) => error instanceof OperationalIdentityError && error.code === "NOT_LINKED",
+  );
+});
+
+test("sanitização nunca expõe PIN ou segredo do cadastro vinculado", () => {
+  const identity = resolveOperationalIdentity("auth-staff", [{
+    id: "staff",
+    data: { authUid: "auth-staff", status: "ATIVO", profile: "ASSISTENTE", pin: "1234", internalSecret: "hidden" },
+  }]);
+  const safe = sanitizeOperationalIdentity(identity);
+  assert.equal("pin" in safe, false);
+  assert.equal("internalSecret" in safe, false);
 });

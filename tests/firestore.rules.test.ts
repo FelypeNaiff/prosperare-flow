@@ -117,6 +117,17 @@ test("conta sem ponteiro, ponteiro falsificado e vínculo duplicado falham fecha
   await assertFails(getDoc(doc(dbForAuthUid("auth-duplicate"), "processes", "own")));
 });
 
+test("documento users com ID igual ao Auth UID não substitui vínculo administrativo", async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "users", "auth-legacy"), {
+      id: "auth-legacy",
+      status: "ATIVO",
+      profile: "ADMINISTRADOR",
+    });
+  });
+  await assertFails(getDoc(doc(dbForAuthUid("auth-legacy"), "processes", "general")));
+});
+
 test("ponteiros de identidade não podem ser lidos nem alterados pelo SDK cliente", async () => {
   const link = doc(dbFor("admin"), "authIdentityLinks", authUids.admin);
   await assertFails(getDoc(link));

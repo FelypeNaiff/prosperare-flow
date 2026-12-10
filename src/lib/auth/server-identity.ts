@@ -36,11 +36,6 @@ export async function resolveIdentityForToken(token: DecodedIdToken) {
         candidates.push({ id: linkedUser.id, data: linkedUser.data() || {} });
       }
     }
-  } else {
-    const directSnapshot = await adminDb.collection("users").doc(token.uid).get();
-    if (directSnapshot.exists) {
-      candidates.push({ id: directSnapshot.id, data: directSnapshot.data() || {} });
-    }
   }
 
   try {

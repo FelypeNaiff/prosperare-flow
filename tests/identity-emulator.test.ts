@@ -11,8 +11,10 @@ let resolveIdentityForToken: any;
 let authenticateFiscalRequest: any;
 let identityRouteGet: any;
 
-const authUids = ["auth-admin", "auth-a", "auth-b", "auth-inactive", "auth-unlinked", "auth-client", "auth-conflict"];
-const operationalIds = ["operational-admin", "employee-a", "employee-b", "inactive-user", "client-user", "conflict-a", "conflict-b"];
+const thalyssonCanonicalId = "IQd0FcRXSWUZdftKUl9ElQDrYwK2";
+const thalyssonHistoricalId = "xbm3sap8h";
+const authUids = ["auth-admin", "auth-a", "auth-b", "auth-inactive", "auth-unlinked", "auth-client", "auth-conflict", thalyssonCanonicalId];
+const operationalIds = ["operational-admin", "employee-a", "employee-b", "inactive-user", "client-user", "conflict-a", "conflict-b", thalyssonCanonicalId, thalyssonHistoricalId];
 
 before(async () => {
   ({ adminAuth, adminDb } = await import("../src/lib/fiscal/firebase-admin"));
@@ -28,12 +30,15 @@ before(async () => {
     adminDb.collection("users").doc("client-user").set({ authUid: "auth-client", status: "ATIVO", profile: "CLIENTE", allowedCnpjs: ["00000000000100"] }),
     adminDb.collection("users").doc("conflict-a").set({ authUid: "auth-conflict", status: "ATIVO", profile: "ASSISTENTE" }),
     adminDb.collection("users").doc("conflict-b").set({ authUid: "auth-other", status: "ATIVO", profile: "ASSISTENTE" }),
+    adminDb.collection("users").doc(thalyssonCanonicalId).set({ authUid: thalyssonCanonicalId, status: "ATIVO", profile: "ADMINISTRADOR", fullName: "THALYSSON LUIZ" }),
+    adminDb.collection("users").doc(thalyssonHistoricalId).set({ status: "ATIVO", profile: "ADMINISTRADOR", fullName: "THALYSSON LUIZ", historicalMarker: true }),
     adminDb.collection("authIdentityLinks").doc("auth-admin").set({ operationalUserId: "operational-admin" }),
     adminDb.collection("authIdentityLinks").doc("auth-a").set({ operationalUserId: "employee-a" }),
     adminDb.collection("authIdentityLinks").doc("auth-b").set({ operationalUserId: "employee-b" }),
     adminDb.collection("authIdentityLinks").doc("auth-inactive").set({ operationalUserId: "inactive-user" }),
     adminDb.collection("authIdentityLinks").doc("auth-client").set({ operationalUserId: "client-user" }),
     adminDb.collection("authIdentityLinks").doc("auth-conflict").set({ operationalUserId: "conflict-b" }),
+    adminDb.collection("authIdentityLinks").doc(thalyssonCanonicalId).set({ operationalUserId: thalyssonCanonicalId }),
   ]);
 });
 
@@ -59,6 +64,22 @@ test("emulador bloqueia inativo, conta sem vínculo e ponteiro sem reciprocidade
   await assert.rejects(() => resolveIdentityForToken({ uid: "auth-inactive" } as never), AuthenticatedIdentityError);
   await assert.rejects(() => resolveIdentityForToken({ uid: "auth-unlinked" } as never), AuthenticatedIdentityError);
   await assert.rejects(() => resolveIdentityForToken({ uid: "auth-conflict" } as never), AuthenticatedIdentityError);
+});
+
+test("primeiro login e login repetido sem vínculo não criam nem promovem users", async () => {
+  await assert.rejects(() => resolveIdentityForToken({ uid: "auth-unlinked" } as never), AuthenticatedIdentityError);
+  await assert.rejects(() => resolveIdentityForToken({ uid: "auth-unlinked" } as never), AuthenticatedIdentityError);
+  const snapshot = await adminDb.collection("users").doc("auth-unlinked").get();
+  assert.equal(snapshot.exists, false);
+});
+
+test("THALYSSON resolve somente o cadastro canônico e preserva o histórico", async () => {
+  const identity = await resolveIdentityForToken({ uid: thalyssonCanonicalId } as never);
+  assert.equal(identity.id, thalyssonCanonicalId);
+  const historical = await adminDb.collection("users").doc(thalyssonHistoricalId).get();
+  assert.equal(historical.exists, true);
+  assert.equal(historical.data()?.historicalMarker, true);
+  assert.equal(historical.data()?.authUid, undefined);
 });
 
 test("rota fiscal server-side usa a mesma identidade vinculada e não expõe PIN", async () => {
