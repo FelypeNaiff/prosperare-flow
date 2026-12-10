@@ -13,6 +13,7 @@ let identityRouteGet: any;
 let activateIdentityLink: any;
 let rollbackIdentityLink: any;
 let IdentityLinkAdminError: any;
+let adminExecutorToken: string;
 
 const thalyssonCanonicalId = "IQd0FcRXSWUZdftKUl9ElQDrYwK2";
 const thalyssonHistoricalId = "xbm3sap8h";
@@ -26,6 +27,7 @@ before(async () => {
   ({ GET: identityRouteGet } = await import("../src/app/api/auth/identity/route"));
   ({ activateIdentityLink, rollbackIdentityLink, IdentityLinkAdminError } = await import("../src/lib/auth/identity-link-admin"));
   for (const uid of authUids) await adminAuth.createUser({ uid, email: `${uid}@example.test`, password: "Test-only-123!" });
+  await adminAuth.setCustomUserClaims("auth-admin", { identityLinkAdmin: true, operationalUserId: "operational-admin" });
   await Promise.all([
     adminDb.collection("users").doc("operational-admin").set({ authUid: "auth-admin", status: "ATIVO", profile: "ADMINISTRADOR", pin: "1234" }),
     adminDb.collection("users").doc("employee-a").set({ authUid: "auth-a", status: "ATIVO", profile: "ASSISTENTE", fullName: "MESMO NOME" }),
@@ -44,6 +46,14 @@ before(async () => {
     adminDb.collection("authIdentityLinks").doc("auth-conflict").set({ operationalUserId: "conflict-b" }),
     adminDb.collection("authIdentityLinks").doc(thalyssonCanonicalId).set({ operationalUserId: thalyssonCanonicalId }),
   ]);
+  const authEmulatorHost = process.env.FIREBASE_AUTH_EMULATOR_HOST || "127.0.0.1:9099";
+  const response = await fetch(`http://${authEmulatorHost}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "auth-admin@example.test", password: "Test-only-123!", returnSecureToken: true }),
+  });
+  adminExecutorToken = String((await response.json()).idToken || "");
+  assert.ok(adminExecutorToken);
 });
 
 after(async () => {
@@ -107,11 +117,20 @@ test("rota fiscal server-side usa a mesma identidade vinculada e não expõe PIN
 test("ativação administrativa cria os dois lados, é idempotente e auditável", async () => {
   await adminAuth.createUser({ uid: "auth-new", email: "auth-new@example.test", password: "Test-only-123!" });
   await adminDb.collection("users").doc("employee-new").set({ status: "ATIVO", profile: "ASSISTENTE" });
+  await adminDb.collection("identityLinkApprovals").doc("approval-new").set({
+    status: "APPROVED",
+    action: "CREATE_IDENTITY_LINK",
+    authUid: "auth-new",
+    operationalUserId: "employee-new",
+    approvedByAuthUid: "owner-auth",
+    approvedByOperationalUserId: "owner-operational",
+    approvalReference: "owner-approval-test",
+  });
   const input = {
     authUid: "auth-new",
     operationalUserId: "employee-new",
-    approvedByOperationalUserId: "operational-admin",
-    approvalReference: "owner-approval-test",
+    executorIdToken: adminExecutorToken,
+    approvalId: "approval-new",
     operationId: "link-new-001",
   };
   const created = await activateIdentityLink(adminDb, adminAuth, input);
@@ -123,6 +142,7 @@ test("ativação administrativa cria os dois lados, é idempotente e auditável"
   assert.equal((await adminDb.collection("identityLinkAuditLogs").doc("link-new-001").get()).exists, true);
   assert.equal((await adminDb.collection("identityLinkAuditLogs").doc("link-new-repeat").get()).exists, false);
   await adminDb.collection("identityLinkAuditLogs").doc("link-new-001").delete();
+  await adminDb.collection("identityLinkApprovals").doc("approval-new").delete();
   await adminDb.collection("authIdentityLinks").doc("auth-new").delete();
   await adminDb.collection("users").doc("employee-new").delete();
   await adminAuth.deleteUser("auth-new");
@@ -131,15 +151,24 @@ test("ativação administrativa cria os dois lados, é idempotente e auditável"
 test("ativação bloqueia conflitos nos dois sentidos sem escrita parcial", async () => {
   await adminAuth.createUser({ uid: "auth-conflicting", email: "auth-conflicting@example.test", password: "Test-only-123!" });
   await adminDb.collection("users").doc("employee-conflicting").set({ authUid: "another-auth", status: "ATIVO", profile: "ASSISTENTE" });
+  await adminDb.collection("identityLinkApprovals").doc("approval-conflict").set({
+    status: "APPROVED",
+    action: "CREATE_IDENTITY_LINK",
+    authUid: "auth-conflicting",
+    operationalUserId: "employee-conflicting",
+    approvedByAuthUid: "owner-auth",
+    approvedByOperationalUserId: "owner-operational",
+  });
   await assert.rejects(() => activateIdentityLink(adminDb, adminAuth, {
     authUid: "auth-conflicting",
     operationalUserId: "employee-conflicting",
-    approvedByOperationalUserId: "operational-admin",
-    approvalReference: "owner-approval-test",
+    executorIdToken: adminExecutorToken,
+    approvalId: "approval-conflict",
     operationId: "link-conflict-001",
   }), (error: any) => error instanceof IdentityLinkAdminError && error.code === "CONFLICT");
   assert.equal((await adminDb.collection("authIdentityLinks").doc("auth-conflicting").get()).exists, false);
   assert.equal((await adminDb.collection("identityLinkAuditLogs").doc("link-conflict-001").get()).exists, false);
+  await adminDb.collection("identityLinkApprovals").doc("approval-conflict").delete();
   await adminDb.collection("users").doc("employee-conflicting").delete();
   await adminAuth.deleteUser("auth-conflicting");
 });
@@ -147,23 +176,110 @@ test("ativação bloqueia conflitos nos dois sentidos sem escrita parcial", asyn
 test("rollback restaura o estado anterior e bloqueia recuperação sobre estado divergente", async () => {
   await adminAuth.createUser({ uid: "auth-rollback", email: "auth-rollback@example.test", password: "Test-only-123!" });
   await adminDb.collection("users").doc("employee-rollback").set({ status: "ATIVO", profile: "ASSISTENTE" });
+  await adminDb.collection("identityLinkApprovals").doc("approval-rollback-create").set({
+    status: "APPROVED",
+    action: "CREATE_IDENTITY_LINK",
+    authUid: "auth-rollback",
+    operationalUserId: "employee-rollback",
+    approvedByAuthUid: "owner-auth",
+    approvedByOperationalUserId: "owner-operational",
+  });
   await activateIdentityLink(adminDb, adminAuth, {
     authUid: "auth-rollback",
     operationalUserId: "employee-rollback",
-    approvedByOperationalUserId: "operational-admin",
-    approvalReference: "owner-approval-test",
+    executorIdToken: adminExecutorToken,
+    approvalId: "approval-rollback-create",
     operationId: "link-rollback-001",
   });
-  const rolledBack = await rollbackIdentityLink(adminDb, { operationId: "link-rollback-001", rollbackOperationId: "rollback-001" });
+  await adminDb.collection("identityLinkApprovals").doc("approval-rollback").set({
+    status: "APPROVED",
+    action: "ROLLBACK_IDENTITY_LINK",
+    authUid: "auth-rollback",
+    operationalUserId: "employee-rollback",
+    sourceOperationId: "link-rollback-001",
+    approvedByAuthUid: "owner-auth",
+    approvedByOperationalUserId: "owner-operational",
+  });
+  const rollbackInput = {
+    executorIdToken: adminExecutorToken,
+    approvalId: "approval-rollback",
+    operationId: "link-rollback-001",
+    rollbackOperationId: "rollback-001",
+  };
+  const authEmulatorHost = process.env.FIREBASE_AUTH_EMULATOR_HOST || "127.0.0.1:9099";
+  const commonResponse = await fetch(`http://${authEmulatorHost}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "auth-a@example.test", password: "Test-only-123!", returnSecureToken: true }),
+  });
+  const commonUserToken = String((await commonResponse.json()).idToken || "");
+  await assert.rejects(
+    () => rollbackIdentityLink(adminDb, adminAuth, { ...rollbackInput, executorIdToken: commonUserToken }),
+    (error: any) => error instanceof IdentityLinkAdminError && error.code === "UNAUTHORIZED",
+  );
+  const rolledBack = await rollbackIdentityLink(adminDb, adminAuth, rollbackInput);
   assert.equal(rolledBack.status, "ROLLED_BACK");
   assert.equal((await adminDb.collection("authIdentityLinks").doc("auth-rollback").get()).exists, false);
   assert.equal((await adminDb.collection("users").doc("employee-rollback").get()).data()?.authUid, undefined);
   await assert.rejects(
-    () => rollbackIdentityLink(adminDb, { operationId: "link-rollback-001", rollbackOperationId: "rollback-002" }),
+    () => rollbackIdentityLink(adminDb, adminAuth, { ...rollbackInput, rollbackOperationId: "rollback-002" }),
     (error: any) => error instanceof IdentityLinkAdminError && error.code === "CONFLICT",
   );
   await adminDb.collection("identityLinkAuditLogs").doc("link-rollback-001").delete();
   await adminDb.collection("identityLinkAuditLogs").doc("rollback-001").delete();
+  await adminDb.collection("identityLinkApprovals").doc("approval-rollback-create").delete();
+  await adminDb.collection("identityLinkApprovals").doc("approval-rollback").delete();
   await adminDb.collection("users").doc("employee-rollback").delete();
   await adminAuth.deleteUser("auth-rollback");
+});
+
+test("usuário comum não executa vínculo mesmo com aprovação compatível", async () => {
+  const authEmulatorHost = process.env.FIREBASE_AUTH_EMULATOR_HOST || "127.0.0.1:9099";
+  const response = await fetch(`http://${authEmulatorHost}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "auth-a@example.test", password: "Test-only-123!", returnSecureToken: true }),
+  });
+  const commonUserToken = String((await response.json()).idToken || "");
+  await adminAuth.createUser({ uid: "auth-denied", email: "auth-denied@example.test", password: "Test-only-123!" });
+  await adminDb.collection("users").doc("employee-denied").set({ status: "ATIVO", profile: "ASSISTENTE" });
+  await adminDb.collection("identityLinkApprovals").doc("approval-denied").set({
+    status: "APPROVED",
+    action: "CREATE_IDENTITY_LINK",
+    authUid: "auth-denied",
+    operationalUserId: "employee-denied",
+    approvedByAuthUid: "owner-auth",
+    approvedByOperationalUserId: "owner-operational",
+  });
+  await assert.rejects(() => activateIdentityLink(adminDb, adminAuth, {
+    authUid: "auth-denied",
+    operationalUserId: "employee-denied",
+    executorIdToken: commonUserToken,
+    approvalId: "approval-denied",
+    operationId: "link-denied-001",
+  }), (error: any) => error instanceof IdentityLinkAdminError && error.code === "UNAUTHORIZED");
+  assert.equal((await adminDb.collection("authIdentityLinks").doc("auth-denied").get()).exists, false);
+  await adminDb.collection("identityLinkApprovals").doc("approval-denied").delete();
+  await adminDb.collection("users").doc("employee-denied").delete();
+  await adminAuth.deleteUser("auth-denied");
+});
+
+test("procedimento recusa ambiente administrativo não habilitado", async () => {
+  const previousEmulatorMode = process.env.FIREBASE_USE_EMULATORS;
+  const previousAdminMode = process.env.IDENTITY_LINK_ADMIN_ENABLED;
+  process.env.FIREBASE_USE_EMULATORS = "false";
+  delete process.env.IDENTITY_LINK_ADMIN_ENABLED;
+  try {
+    await assert.rejects(() => activateIdentityLink(adminDb, adminAuth, {
+      authUid: "auth-a",
+      operationalUserId: "employee-a",
+      executorIdToken: adminExecutorToken,
+      approvalId: "not-used",
+      operationId: "not-used",
+    }), (error: any) => error instanceof IdentityLinkAdminError && error.code === "UNAUTHORIZED");
+  } finally {
+    process.env.FIREBASE_USE_EMULATORS = previousEmulatorMode;
+    if (previousAdminMode === undefined) delete process.env.IDENTITY_LINK_ADMIN_ENABLED;
+    else process.env.IDENTITY_LINK_ADMIN_ENABLED = previousAdminMode;
+  }
 });
