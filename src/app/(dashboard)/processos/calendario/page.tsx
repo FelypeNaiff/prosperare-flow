@@ -12,6 +12,7 @@ import {
   useUser
 } from "@/firebase"
 import { collection, query } from "firebase/firestore"
+import { visibleTasksQuery } from "@/lib/firestore-visibility"
 import { format, parseISO, startOfMonth, endOfMonth, eachDayOfInterval, startOfWeek, endOfWeek, isSameMonth, isToday, addMonths, subMonths, isSameDay } from "date-fns"
 import { ptBR } from "date-fns/locale"
 import { cn } from "@/lib/utils"
@@ -27,7 +28,7 @@ import Link from "next/link"
 
 export default function UnifiedCalendarPage() {
   const firestore = useFirestore()
-  const { userLoaded } = useUser()
+  const { userData, userLoaded } = useUser()
   const [currentDate, setCurrentDate] = useState(new Date())
   const [selectedEvent, setSelectedEvent] = useState<any>(null)
   const [activeFilters, setActiveFilters] = useState({
@@ -43,7 +44,7 @@ export default function UnifiedCalendarPage() {
   const certidoesQuery = useMemoFirebase(() => userLoaded ? collection(firestore, "certidoes") : null, [firestore, userLoaded])
   const { data: certidoes = [], isLoading: load2 } = useCollection(certidoesQuery)
 
-  const tasksQuery = useMemoFirebase(() => userLoaded ? collection(firestore, "tasks") : null, [firestore, userLoaded])
+  const tasksQuery = useMemoFirebase(() => userLoaded ? visibleTasksQuery(firestore, userData) : null, [firestore, userData, userLoaded])
   const { data: tasks = [], isLoading: load3 } = useCollection(tasksQuery)
 
   const clientsQuery = useMemoFirebase(() => userLoaded ? collection(firestore, "clients") : null, [firestore, userLoaded])

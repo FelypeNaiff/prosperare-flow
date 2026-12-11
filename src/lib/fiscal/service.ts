@@ -115,7 +115,7 @@ export async function saveFiscalProfile(ctx: any, input: any) {
     homologationAuthorized: !production, productionAuthorized: production, responsibleConfirmed: true,
     productionEnabled: production, emissionEnabled: false, fiscalProfileStatus: "confirmed", hasPendingFiscalDraft: false,
     fiscalProfileDraft: FieldValue.delete(),
-    confirmedBy: ctx.token.uid, confirmedAt: now(), updatedAt: now(),
+    confirmedBy: ctx.profile.id, confirmedAt: now(), updatedAt: now(),
   }, { merge: true });
   return getCompanyConfig(ctx.cnpj);
 }
@@ -131,7 +131,7 @@ export async function saveFiscalProfileDraft(ctx: any, input: any) {
   await configRef(ctx.cnpj).set({
     clientId: ctx.clientId, cnpj: ctx.cnpj, provider: "CONTORA", fiscalProfileDraft: draft,
     fiscalProfileDraftPending: fiscalDraftReviewPending(draft), hasPendingFiscalDraft: true,
-    updatedAt: now(), draftUpdatedBy: ctx.token.uid, draftUpdatedAt: now(),
+    updatedAt: now(), draftUpdatedBy: ctx.profile.id, draftUpdatedAt: now(),
   }, { merge: true });
   return getCompanyConfig(ctx.cnpj);
 }
@@ -240,8 +240,8 @@ export async function createDraft(ctx: any, input: NfseDraftInput, body: any = {
   const initial: FiscalDocumentRecord = {
     id, clientId: ctx.clientId, companyCnpj: ctx.cnpj, provider: "CONTORA", environment: input.environment, operationMode,
     documentType: "nfse", idempotencyKey: input.idempotencyKey, providerCompanyId: config.providerCompanyId,
-    fiscalStatus: "draft", payload: input.payload, createdBy: ctx.token.uid, createdAt: timestamp, updatedAt: timestamp,
-    history: [{ action: "draft_created", at: timestamp, actorId: ctx.token.uid, competence: input.payload.service.competence }],
+    fiscalStatus: "draft", payload: input.payload, createdBy: ctx.profile.id, createdAt: timestamp, updatedAt: timestamp,
+    history: [{ action: "draft_created", at: timestamp, actorId: ctx.profile.id, competence: input.payload.service.competence }],
   };
   try {
     await ref.create(initial);
@@ -305,7 +305,7 @@ export async function performDocumentAction(ctx: any, documentId: string, action
       const latest = await transaction.get(ref); const current: any = latest.data();
       const operationAge = Date.now() - Date.parse(current.operation?.startedAt || "");
       if (current.operation?.state === "running" && Number.isFinite(operationAge) && operationAge < 2 * 60_000) throw new Error("Já existe uma operação fiscal em andamento para este documento.");
-      transaction.update(ref, { operation: { action, state: "running", startedAt: now(), actorId: ctx.token.uid }, updatedAt: now() });
+      transaction.update(ref, { operation: { action, state: "running", startedAt: now(), actorId: ctx.profile.id }, updatedAt: now() });
     });
   }
   let response: any;
@@ -331,7 +331,7 @@ export async function performDocumentAction(ctx: any, documentId: string, action
     number: String(data.display_number || data.nfse_number || data.number || record.number || "") || null,
     lastErrorCode: rejection?.code || data.last_error_code || null, lastErrorMessage: rejection?.description || data.last_error_message || null, rejection,
     providerSnapshot: data, operation: mutating ? { action, state: "completed", finishedAt: now() } : record.operation?.state === "unknown" ? { action, state: "reconciled", finishedAt: now() } : record.operation || null, updatedAt: now(), revision: FieldValue.increment(1),
-    history: FieldValue.arrayUnion({ action, at: now(), actorId: ctx.token.uid, competence: record.payload?.service?.competence, status: mapContoraStatus(data), rejection }),
+    history: FieldValue.arrayUnion({ action, at: now(), actorId: ctx.profile.id, competence: record.payload?.service?.competence, status: mapContoraStatus(data), rejection }),
   };
   await ref.update(update);
   const next = await ref.get(); return { id: next.id, ...next.data() };

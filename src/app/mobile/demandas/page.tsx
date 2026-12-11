@@ -9,6 +9,7 @@ import {
   setDocumentNonBlocking
 } from "@/firebase"
 import { collection, doc } from "firebase/firestore"
+import { visibleTasksQuery } from "@/lib/firestore-visibility"
 import { Plus, AlertTriangle, MessageCircle, Clock, ChevronRight, Building, User, PlayCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog"
@@ -27,13 +28,13 @@ import { buildAssigneeFilterOptions, buildAssignmentOptions, matchesAssigneeRefe
 
 export default function MobileDemandasPage() {
   const firestore = useFirestore()
-  const { userLoaded, selectedUser } = useUser()
+  const { user, userData, userLoaded, selectedUser } = useUser()
   const [selectedTicket, setSelectedTicket] = useState<any>(null)
   const [isNewOpen, setIsNewOpen] = useState(false)
   const [filtroResponsavel, setFiltroResponsavel] = useState("Todas")
   const [filtroPrazo, setFiltroPrazo] = useState("Todos")
 
-  const tasksQuery = useMemoFirebase(() => userLoaded ? collection(firestore, "tasks") : null, [firestore, userLoaded])
+  const tasksQuery = useMemoFirebase(() => userLoaded ? visibleTasksQuery(firestore, userData) : null, [firestore, userData, userLoaded])
   const { data: rawTasks } = useCollection(tasksQuery)
 
   const clientsQuery = useMemoFirebase(() => userLoaded ? collection(firestore, "clients") : null, [firestore, userLoaded])
@@ -113,7 +114,7 @@ export default function MobileDemandasPage() {
       dueDate: newTicket.dueDate || null,
       status: 'novo',
       restrita: newTicket.isRestricted,
-      criadorId: selectedUser?.id || "",
+      criadorId: userData?.id || "",
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     }

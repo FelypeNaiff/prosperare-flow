@@ -20,13 +20,16 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { cn } from "@/lib/utils"
 import { useFirestore, useCollection, useMemoFirebase, useUser } from "@/firebase"
 import { collection } from "firebase/firestore"
+import { visibleProcessesQuery } from "@/lib/firestore-visibility"
 import { Skeleton } from "@/components/ui/skeleton"
 import { parseISO, isBefore, differenceInDays, startOfMonth, endOfMonth, isWithinInterval, subMonths, format } from "date-fns"
 import { ptBR } from "date-fns/locale"
 import { ResponsiveContainer, ComposedChart, CartesianGrid, XAxis, YAxis, Tooltip, Legend, Bar, Line } from "recharts"
 export default function DashboardPage() {
   const firestore = useFirestore()
-  const { userLoaded } = useUser()
+  const { userData, userLoaded } = useUser()
+  const authenticatedRole = String(userData?.profile || userData?.role || "").toUpperCase()
+  const canReadFinancials = ["ADMINISTRADOR", "SÓCIO", "CONTADOR/GESTOR"].includes(authenticatedRole)
   
   // Conexão com Coleções Reais
   const clientsQuery = useMemoFirebase(() => 
@@ -35,15 +38,12 @@ export default function DashboardPage() {
   )
   const { data: clients, isLoading: loadingClients } = useCollection(clientsQuery)
   
-  const processesQuery = useMemoFirebase(() => 
-    userLoaded ? collection(firestore, "processes") : null, 
-    [firestore, userLoaded]
-  )
+  const processesQuery = useMemoFirebase(() => userLoaded ? visibleProcessesQuery(firestore, userData) : null, [firestore, userData, userLoaded])
   const { data: processes } = useCollection(processesQuery)
 
   const receivablesQuery = useMemoFirebase(() => 
-    userLoaded ? collection(firestore, "receivables") : null, 
-    [firestore, userLoaded]
+    userLoaded && canReadFinancials ? collection(firestore, "receivables") : null,
+    [firestore, userLoaded, canReadFinancials]
   )
   const { data: receivables } = useCollection(receivablesQuery)
 

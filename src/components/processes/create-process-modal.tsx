@@ -19,7 +19,7 @@ import {
   SelectTrigger, 
   SelectValue 
 } from "@/components/ui/select"
-import { useFirestore, useCollection, useMemoFirebase } from "@/firebase"
+import { useFirestore, useCollection, useMemoFirebase, useUser } from "@/firebase"
 import { collection, doc, runTransaction } from "firebase/firestore"
 import { toast } from "@/hooks/use-toast"
 import { Layers, Building2, Calendar, Save, Loader2, User } from "lucide-react"
@@ -27,6 +27,7 @@ import { format, parse, addMonths, lastDayOfMonth, setDate } from "date-fns"
 import { MultiClientSearchSelect } from "@/components/clients/multi-client-search-select"
 import { getProcessDocumentId } from "@/lib/process-generation"
 import { buildAssignmentOptions } from "@/lib/assignees"
+import { visibleProcessesQuery } from "@/lib/firestore-visibility"
 
 const getCompetenceKey = (value: any) => {
   if (!value) return ""
@@ -38,6 +39,7 @@ const getCompetenceKey = (value: any) => {
 
 export function CreateProcessModal({ open, onOpenChange }: { open: boolean, onOpenChange: (v: boolean) => void }) {
   const firestore = useFirestore()
+  const { userData } = useUser()
   const [isSaving, setIsSaving] = useState(false)
 
   const modelsQuery = useMemoFirebase(() => collection(firestore, "processoModelos"), [firestore])
@@ -50,7 +52,7 @@ export function CreateProcessModal({ open, onOpenChange }: { open: boolean, onOp
   const { data: team = [] } = useCollection(usersQuery)
   const assignmentOptions = buildAssignmentOptions(team)
 
-  const processesQuery = useMemoFirebase(() => collection(firestore, "processes"), [firestore])
+  const processesQuery = useMemoFirebase(() => visibleProcessesQuery(firestore, userData), [firestore, userData])
   const { data: existingProcesses = [] } = useCollection(processesQuery)
 
   const [formData, setFormData] = useState({

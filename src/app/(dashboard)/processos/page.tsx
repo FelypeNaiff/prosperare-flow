@@ -47,7 +47,8 @@ import {
 } from "@/firebase"
 import { collection, query, orderBy, doc, writeBatch, type WriteBatch } from "firebase/firestore"
 import { cn } from "@/lib/utils"
-import { buildAssigneeFilterOptions, buildAssignmentOptions, canUserAccessProcess, matchesAssigneeReference, resolveAssigneeName } from "@/lib/assignees"
+import { buildAssigneeFilterGroups, buildAssignmentOptions, canUserAccessProcess, matchesAssigneeReference, resolveAssigneeName } from "@/lib/assignees"
+import { visibleProcessesQuery } from "@/lib/firestore-visibility"
 import { ProcessDetailsDrawer } from "@/components/processes/process-details-drawer"
 import { CreateProcessModal } from "@/components/processes/create-process-modal"
 import { format, parseISO, addMonths, subMonths, startOfMonth, isValid } from "date-fns"
@@ -167,10 +168,7 @@ export default function ProcessosPage() {
 
   const [isBatchUpdating, setIsBatchUpdating] = useState(false)
 
-  const processesQuery = useMemoFirebase(() => 
-    userLoaded ? query(collection(firestore, "processes"), orderBy("prazo", "asc")) : null, 
-    [firestore, userLoaded]
-  )
+  const processesQuery = useMemoFirebase(() => userLoaded ? visibleProcessesQuery(firestore, userData, true) : null, [firestore, userData, userLoaded])
   const { data: rawProcesses = [], isLoading } = useCollection(processesQuery)
 
   const clientsQuery = useMemoFirebase(() => 
@@ -182,7 +180,7 @@ export default function ProcessosPage() {
   const usersQuery = useMemoFirebase(() => collection(firestore, "users"), [firestore])
   const { data: team = [] } = useCollection(usersQuery)
   const assignmentOptions = useMemo(() => buildAssignmentOptions(team), [team])
-  const assigneeFilterOptions = useMemo(() => buildAssigneeFilterOptions(team, (rawProcesses || []).flatMap((process: any) => [process.responsavelId, process.auxiliarId])), [team, rawProcesses])
+  const assigneeFilterGroups = useMemo(() => buildAssigneeFilterGroups(team, (rawProcesses || []).flatMap((process: any) => [process.responsavelId, process.auxiliarId])), [team, rawProcesses])
 
   const getSelectedProcesses = () => {
     if (selectedIds.length === 0) return []
@@ -474,7 +472,7 @@ export default function ProcessosPage() {
         >
           Todos
         </Button>
-        {assigneeFilterOptions.map(assignee => (
+        {assigneeFilterGroups.active.map(assignee => (
           <Button 
             key={assignee.id}
             variant="outline"
@@ -490,6 +488,27 @@ export default function ProcessosPage() {
           </Button>
         ))}
       </div>
+
+      {assigneeFilterGroups.historical.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-4 mb-4">
+          <span className="text-xs font-medium text-slate-400">Responsáveis históricos:</span>
+          {assigneeFilterGroups.historical.map(assignee => (
+            <Button
+              key={assignee.id}
+              variant="outline"
+              onClick={() => setFiltroResponsavel(assignee.id)}
+              className={cn(
+                "h-8 text-xs font-medium rounded-full transition-all border shadow-none",
+                filtroResponsavel === assignee.id
+                  ? "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-50 hover:text-amber-700"
+                  : "bg-white text-slate-500 border-dashed border-slate-300 hover:bg-slate-50 hover:text-slate-600"
+              )}
+            >
+              {assignee.label}
+            </Button>
+          ))}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-4 mb-4">
         <span className="text-xs font-medium text-slate-400">Filtrar por Departamento:</span>

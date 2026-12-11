@@ -103,12 +103,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   <p className="text-[10px] text-gray-500 uppercase font-medium">{selectedUser?.profile || 'OPERADOR'}</p>
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => router.push("/escolha-usuario")} className="font-semibold text-blue-600 cursor-pointer">
-                  Trocar de Usuário
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={() => initiateLogout(auth)} className="text-red-600 font-semibold cursor-pointer">
-                  Encerrar Sessão Mestre
+                  Encerrar Sessão
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

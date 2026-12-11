@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildAssigneeFilterOptions, buildAssignmentOptions, canUserAccessProcess, isAssignableUser, matchesAssigneeReference, resolveAssigneeName } from "./assignees";
+import { buildAssigneeFilterGroups, buildAssigneeFilterOptions, buildAssignmentOptions, canUserAccessProcess, isAssignableUser, matchesAssigneeReference, resolveAssigneeName } from "./assignees";
 
 const users = [
   { id: "u1", fullName: "CHARLES PEREIRA", email: "charles.1@teste.local", status: "ATIVO", profile: "ASSISTENTE" },
@@ -32,7 +32,7 @@ test("inativos e clientes não recebem nova atribuição", () => {
 
 test("inativo referenciado e nome legado permanecem disponíveis no histórico", () => {
   const options = buildAssigneeFilterOptions(users, ["u3", "CHARLES  PEREIRA ANTIGO"]);
-  assert.equal(options.some((option) => option.id === "u3" && option.label.includes("inativo")), true);
+  assert.equal(options.some((option) => option.id === "u3" && option.label.includes("histórico")), true);
   const legacy = options.find((option) => option.legacy)!;
   assert.equal(matchesAssigneeReference("  charles pereira antigo ", legacy.id), true);
 });
@@ -73,4 +73,40 @@ test("nome legado não autoriza automaticamente nenhum usuário homônimo", () =
 test("usuário inativo não acessa processo por UID", () => {
   assert.equal(canUserAccessProcess({ responsavelId: "u3" }, users[2]), false);
   assert.equal(canUserAccessProcess({ responsavelId: "Geral" }, users[2]), false);
+});
+
+test("THALYSSON canônico fica ativo e cadastro aprovado como histórico permanece separado", () => {
+  const thalyssonUsers = [
+    { id: "IQd0FcRXSWUZdftKUl9ElQDrYwK2", fullName: "THALYSSON LUIZ", status: "ATIVO", profile: "ADMINISTRADOR" },
+    { id: "xbm3sap8h", fullName: "THALYSSON LUIZ", status: "ATIVO", profile: "ADMINISTRADOR" },
+  ];
+  const groups = buildAssigneeFilterGroups(thalyssonUsers, ["IQd0FcRXSWUZdftKUl9ElQDrYwK2", "xbm3sap8h"]);
+  assert.deepEqual(groups.active.map((option) => option.id), ["IQd0FcRXSWUZdftKUl9ElQDrYwK2"]);
+  assert.deepEqual(groups.historical.map((option) => option.id), ["xbm3sap8h"]);
+  assert.equal(buildAssignmentOptions(thalyssonUsers).some((option) => option.id === "xbm3sap8h"), false);
+});
+
+test("nome legado de CHARLES não duplica o usuário ativo no diretório principal", () => {
+  const charles = [{ id: "1t72faxxl", fullName: "CHARLES PEREIRA", status: "ATIVO", profile: "ASSISTENTE" }];
+  const groups = buildAssigneeFilterGroups(charles, ["CHARLES PEREIRA"]);
+  assert.deepEqual(groups.active.map((option) => option.id), ["1t72faxxl"]);
+  assert.deepEqual(groups.historical.map((option) => option.id), ["legacy:CHARLES PEREIRA"]);
+  assert.equal(matchesAssigneeReference("CHARLES PEREIRA", groups.active[0].id), false);
+  assert.equal(matchesAssigneeReference("CHARLES PEREIRA", groups.historical[0].id), true);
+});
+
+test("separar filtros não remove nem reatribui registros históricos", () => {
+  const records = [
+    { responsibleId: "IQd0FcRXSWUZdftKUl9ElQDrYwK2" },
+    { responsibleId: "xbm3sap8h" },
+    { responsibleId: "THALYSSON LUIZ" },
+  ];
+  const references = records.map((record) => record.responsibleId);
+  const groups = buildAssigneeFilterGroups([
+    { id: "IQd0FcRXSWUZdftKUl9ElQDrYwK2", fullName: "THALYSSON LUIZ", status: "ATIVO", profile: "ADMINISTRADOR" },
+    { id: "xbm3sap8h", fullName: "THALYSSON LUIZ", status: "ATIVO", profile: "ADMINISTRADOR" },
+  ], references);
+  const optionIds = [...groups.active, ...groups.historical].map((option) => option.id);
+  assert.equal(records.every((record) => optionIds.some((optionId) => matchesAssigneeReference(record.responsibleId, optionId))), true);
+  assert.deepEqual(records.map((record) => record.responsibleId), references);
 });

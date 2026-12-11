@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { 
   Plus, 
   Search, 
@@ -37,6 +37,8 @@ import {
   useUser
 } from "@/firebase"
 import { collection, doc, writeBatch } from "firebase/firestore"
+import { visibleTasksQuery } from "@/lib/firestore-visibility"
+import { buildAssigneeFilterGroups, buildAssignmentOptions, matchesAssigneeReference } from "@/lib/assignees"
 import {
   Dialog,
   DialogContent,
@@ -69,7 +71,7 @@ import {
 
 export default function AtendimentosPage() {
   const firestore = useFirestore()
-  const { userLoaded, selectedUser } = useUser()
+  const { user, userData, userLoaded, selectedUser } = useUser()
   const [searchTerm, setSearchTerm] = useState("")
   const [isNewTicketOpen, setIsNewTicketOpen] = useState(false)
   const [filtroResponsavel, setFiltroResponsavel] = useState("todas")
@@ -89,10 +91,7 @@ export default function AtendimentosPage() {
     }
   }
 
-  const tasksQuery = useMemoFirebase(() => 
-    userLoaded ? collection(firestore, "tasks") : null, 
-    [firestore, userLoaded]
-  )
+  const tasksQuery = useMemoFirebase(() => userLoaded ? visibleTasksQuery(firestore, userData) : null, [firestore, userData, userLoaded])
   const { data: rawTickets, isLoading: loadingTickets } = useCollection(tasksQuery)
   const tickets = (rawTickets || []).filter((t: any) => ['novo', 'aberto', 'atendimento', 'pendente', 'em_andamento', 'concluido'].includes(t.status) || !t.status)
 
@@ -107,6 +106,7 @@ export default function AtendimentosPage() {
     [firestore, userLoaded]
   )
   const { data: team = [] } = useCollection(usersQuery)
+  const assignmentOptions = useMemo(() => buildAssignmentOptions(team), [team])
 
   const templatesQuery = useMemoFirebase(() => 
     userLoaded ? collection(firestore, "processoModelos") : null, 
@@ -133,7 +133,8 @@ export default function AtendimentosPage() {
     const client = (clients || []).find(c => c.id === newTicket.clientId)
     const template = (templates || []).find(t => t.id === newTicket.templateId)
     const responsible = (team || []).find(u => u.id === newTicket.responsibleId)
-    if (!client || !responsible || (newTicket.templateId && !template)) {
+    const assignable = assignmentOptions.some((option) => option.id === newTicket.responsibleId)
+    if (!client || !responsible || !assignable || (newTicket.templateId && !template)) {
       toast({ title: "Cadastro desatualizado", description: "Cliente, responsável ou modelo não foi localizado. Atualize a página e tente novamente.", variant: "destructive" })
       return
     }
@@ -278,7 +279,7 @@ export default function AtendimentosPage() {
       t.title?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       t.responsibleName?.toLowerCase().includes(searchTerm.toLowerCase())
       
-    const matchesResponsible = filtroResponsavel === "todas" ? true : t.responsibleId === filtroResponsavel
+    const matchesResponsible = filtroResponsavel === "todas" ? true : matchesAssigneeReference(t.responsibleId, filtroResponsavel)
     
     const todayStr = new Date().getFullYear() + '-' + String(new Date().getMonth() + 1).padStart(2, '0') + '-' + String(new Date().getDate()).padStart(2, '0')
     let matchesPrazo = true
@@ -314,13 +315,10 @@ export default function AtendimentosPage() {
     return 0
   })
 
-  const uniqueAssignees = Array.from(new Set(visibleTickets.map((t: any) => t.responsibleId)))
-    .map(id => {
-      const ticket = visibleTickets.find((t: any) => t.responsibleId === id)
-      return { id, name: ticket?.responsibleName }
-    })
-    .filter(a => a.id && a.name)
-    .sort((a, b) => a.name!.localeCompare(b.name!))
+  const assigneeFilterGroups = useMemo(
+    () => buildAssigneeFilterGroups(team, visibleTickets.map((ticket: any) => ticket.responsibleId)),
+    [team, visibleTickets],
+  )
 
   const todayStr = new Date().getFullYear() + '-' + String(new Date().getMonth() + 1).padStart(2, '0') + '-' + String(new Date().getDate()).padStart(2, '0')
   const stats = {
@@ -357,7 +355,7 @@ export default function AtendimentosPage() {
           >
             Todas as Demandas
           </Button>
-          {uniqueAssignees.map(assignee => (
+          {assigneeFilterGroups.active.map(assignee => (
             <Button 
               key={assignee.id}
               variant={filtroResponsavel === assignee.id ? "default" : "outline"}
@@ -367,10 +365,28 @@ export default function AtendimentosPage() {
                 filtroResponsavel === assignee.id ? "bg-blue-50 text-blue-700 hover:bg-blue-100 border-none" : "bg-slate-100 text-slate-600 hover:bg-slate-200 border-none"
               )}
             >
-              {assignee.name}
+              {assignee.label}
             </Button>
           ))}
         </div>
+        {assigneeFilterGroups.historical.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[10px] font-semibold text-[#98A7AA]">Responsáveis históricos:</span>
+            {assigneeFilterGroups.historical.map(assignee => (
+              <Button
+                key={assignee.id}
+                variant={filtroResponsavel === assignee.id ? "default" : "outline"}
+                onClick={() => setFiltroResponsavel(assignee.id)}
+                className={cn(
+                  "h-8 text-xs font-medium rounded-full transition-all border border-dashed shadow-none",
+                  filtroResponsavel === assignee.id ? "bg-amber-50 text-amber-700 border-amber-200" : "bg-white text-slate-500 border-slate-300 hover:bg-slate-50"
+                )}
+              >
+                {assignee.label}
+              </Button>
+            ))}
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[10px] font-semibold text-[#98A7AA]">Filtrar por Prazo:</span>
           {['Todos', 'Vencidos', 'Vence Hoje', 'No Prazo'].map(p => (
@@ -740,8 +756,8 @@ export default function AtendimentosPage() {
                       <SelectValue placeholder="Selecionar..." />
                     </SelectTrigger>
                     <SelectContent>
-                      {(team || []).map(u => (
-                        <SelectItem key={u.id} value={u.id}>{u.fullName}</SelectItem>
+                      {assignmentOptions.map(option => (
+                        <SelectItem key={option.id} value={option.id}>{option.label}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>

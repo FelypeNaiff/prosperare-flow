@@ -187,10 +187,6 @@ export default function PortalLayout({ children }: { children: React.ReactNode }
                   <p className="text-[10px] text-gray-500 uppercase font-medium">Portal Cliente</p>
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => router.push("/escolha-usuario")} className="font-semibold text-blue-600 cursor-pointer">
-                  Trocar de Usuário
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={() => initiateLogout(auth)} className="text-red-600 font-semibold cursor-pointer">
                   Encerrar Sessão
                 </DropdownMenuItem>

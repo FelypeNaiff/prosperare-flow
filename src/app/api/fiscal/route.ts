@@ -39,7 +39,7 @@ export async function POST(request: Request) {
       const role = String(actor.profile.role || actor.profile.profile || "").toUpperCase();
       if (!canAdministerFiscalIntegration(role)) throw new FiscalAccessError("Perfil sem permissão para cadastrar a empresa piloto.");
       const input = pilotCompanySchema.parse(body.company);
-      return json({ ok: true, data: await savePilotCompany(input, actor.token.uid) });
+      return json({ ok: true, data: await savePilotCompany(input, String(actor.profile.id)) });
     }
     if (action === "save-fiscal-profile") {
       const ctx = await authorizeCompany(request, body.companyCnpj, true);
