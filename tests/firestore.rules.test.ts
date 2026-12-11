@@ -140,6 +140,14 @@ test("aprovações e auditorias de identidade são inacessíveis pelo SDK client
   await assertFails(setDoc(doc(db, "identityLinkAuditLogs", "forged"), { type: "IDENTITY_LINK_CREATED" }));
   await assertFails(getDoc(doc(db, "identityLinkApprovals", "forged")));
   await assertFails(getDoc(doc(db, "identityLinkAuditLogs", "forged")));
+  await assertFails(setDoc(doc(db, "identityAccessRequests", "forged"), { status: "PENDING" }));
+  await assertFails(setDoc(doc(db, "identityAccessAuditLogs", "forged"), { type: "LOGIN_EMAIL_CONFIGURED" }));
+});
+
+test("administrador não altera Gmail ou estado de acesso diretamente pelo SDK", async () => {
+  const user = doc(dbFor("admin"), "users", "staffA");
+  await assertFails(updateDoc(user, { loginEmail: "forged@gmail.com" }));
+  await assertFails(updateDoc(user, { accessStatus: "ATIVO" }));
 });
 
 test("cliente lê somente empresa vinculada", async () => {

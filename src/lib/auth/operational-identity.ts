@@ -39,6 +39,9 @@ export function resolveOperationalIdentity(authUid: string, candidates: Operatio
   if (String(candidate.data.status || "").trim().toUpperCase() !== "ATIVO") {
     throw new OperationalIdentityError("O vínculo operacional está inativo.", "INACTIVE");
   }
+  if (String(candidate.data.accessStatus || "").trim().toUpperCase() === "BLOQUEADO") {
+    throw new OperationalIdentityError("O acesso individual está bloqueado.", "INACTIVE");
+  }
 
   return {
     ...candidate.data,

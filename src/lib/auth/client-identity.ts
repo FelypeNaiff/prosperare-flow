@@ -13,3 +13,15 @@ export async function fetchOperationalIdentity(user: User) {
   }
   return payload.identity;
 }
+
+export async function requestIndividualAccess(user: User) {
+  const token = await user.getIdToken();
+  const response = await fetch("/api/auth/access-request", {
+    method: "POST",
+    cache: "no-store",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.error || "Não foi possível solicitar a ativação.");
+  return payload;
+}

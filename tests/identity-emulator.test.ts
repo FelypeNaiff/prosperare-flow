@@ -14,6 +14,8 @@ let identityRouteGet: any;
 let activateIdentityLink: any;
 let rollbackIdentityLink: any;
 let IdentityLinkAdminError: any;
+let teamAccessPost: any;
+let accessRequestPost: any;
 let adminExecutorToken: string;
 let felypeBootstrapToken: string;
 
@@ -34,6 +36,8 @@ before(async () => {
   ({ authenticateFiscalRequest } = await import("../src/lib/fiscal/access"));
   ({ GET: identityRouteGet } = await import("../src/app/api/auth/identity/route"));
   ({ activateIdentityLink, rollbackIdentityLink, IdentityLinkAdminError } = await import("../src/lib/auth/identity-link-admin"));
+  ({ POST: teamAccessPost } = await import("../src/app/api/auth/team-access/route"));
+  ({ POST: accessRequestPost } = await import("../src/app/api/auth/access-request/route"));
   for (const uid of authUids) await adminAuth.createUser({ uid, email: `${uid}@example.test`, password: "Test-only-123!" });
   await adminAuth.setCustomUserClaims("auth-admin", { identityLinkAdmin: true, operationalUserId: "operational-admin" });
   await adminAuth.setCustomUserClaims(felypeId, { identityLinkAdmin: true, operationalUserId: felypeId, preservedClaim: "kept" });
@@ -371,6 +375,74 @@ test("bootstrap preserva claims anteriores e a revogação remove o privilégio 
     operationId: "not-used",
   }), (error: any) => error instanceof IdentityLinkAdminError && error.code === "UNAUTHORIZED");
   assert.deepEqual((await adminAuth.getUser(felypeId)).customClaims, { preservedClaim: "kept" });
+});
+
+test("Gestão de Equipes configura Gmail, impede duplicidade e ativa somente após confirmação", async () => {
+  await adminAuth.createUser({ uid: "auth-team-access", email: "funcionario.flow@gmail.com", password: "Test-only-123!", emailVerified: true });
+  await adminDb.collection("users").doc("employee-team-access").set({ status: "ATIVO", profile: "ASSISTENTE", fullName: "FUNCIONÁRIO TESTE" });
+  await adminDb.collection("users").doc("employee-team-duplicate").set({ status: "ATIVO", profile: "ASSISTENTE", fullName: "HOMÔNIMO TESTE" });
+  const adminRequest = (body: Record<string, unknown>) => new Request("http://localhost/api/auth/team-access", {
+    method: "POST", headers: { Authorization: `Bearer ${adminExecutorToken}`, "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const configured = await teamAccessPost(adminRequest({ action: "CONFIGURE_EMAIL", operationalUserId: "employee-team-access", loginEmail: "funcionario.flow@gmail.com" }));
+  assert.equal(configured.status, 200);
+  const duplicate = await teamAccessPost(adminRequest({ action: "CONFIGURE_EMAIL", operationalUserId: "employee-team-duplicate", loginEmail: "funcionario.flow@gmail.com" }));
+  assert.equal(duplicate.status, 400);
+
+  const authEmulatorHost = process.env.FIREBASE_AUTH_EMULATOR_HOST || "127.0.0.1:9099";
+  const signIn = await fetch(`http://${authEmulatorHost}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "funcionario.flow@gmail.com", password: "Test-only-123!", returnSecureToken: true }),
+  });
+  const employeeToken = String((await signIn.json()).idToken || "");
+  const requested = await accessRequestPost(new Request("http://localhost/api/auth/access-request", {
+    method: "POST", headers: { Authorization: `Bearer ${employeeToken}` },
+  }));
+  assert.equal(requested.status, 202);
+  assert.equal((await adminDb.collection("users").doc("auth-team-access").get()).exists, false);
+
+  const activated = await teamAccessPost(adminRequest({
+    action: "ACTIVATE", operationalUserId: "employee-team-access", authUid: "auth-team-access", confirmedIdentity: true,
+  }));
+  assert.equal(activated.status, 200);
+  const identity = await resolveIdentityForToken({ uid: "auth-team-access" } as never);
+  assert.equal(identity.id, "employee-team-access");
+  assert.equal(identity.profile, "ASSISTENTE");
+
+  const blocked = await teamAccessPost(adminRequest({ action: "BLOCK", operationalUserId: "employee-team-access", confirmedIdentity: true }));
+  assert.equal(blocked.status, 200);
+  await assert.rejects(() => resolveIdentityForToken({ uid: "auth-team-access" } as never), AuthenticatedIdentityError);
+  const deactivationAudit = (await adminDb.collection("identityLinkAuditLogs")
+    .where("operationalUserId", "==", "employee-team-access").where("type", "==", "IDENTITY_LINK_DEACTIVATED").limit(1).get()).docs[0];
+  await adminDb.collection("identityLinkApprovals").doc("approval-team-rollback").set({
+    ...approvalWindow(), status: "APPROVED", action: "ROLLBACK_IDENTITY_LINK",
+    authUid: "auth-team-access", operationalUserId: "employee-team-access", sourceOperationId: deactivationAudit.id,
+    approvedByAuthUid: "owner-auth", approvedByOperationalUserId: "owner-operational",
+  });
+  const restored = await rollbackIdentityLink(adminDb, adminAuth, {
+    executorIdToken: adminExecutorToken, approvalId: "approval-team-rollback",
+    operationId: deactivationAudit.id, rollbackOperationId: "team-rollback-001",
+  });
+  assert.equal(restored.status, "ROLLED_BACK");
+  assert.equal((await resolveIdentityForToken({ uid: "auth-team-access" } as never)).id, "employee-team-access");
+  const blockedAgain = await teamAccessPost(adminRequest({ action: "BLOCK", operationalUserId: "employee-team-access", confirmedIdentity: true }));
+  assert.equal(blockedAgain.status, 200);
+  const reconfigured = await teamAccessPost(adminRequest({ action: "CONFIGURE_EMAIL", operationalUserId: "employee-team-access", loginEmail: "novo.funcionario@gmail.com" }));
+  assert.equal(reconfigured.status, 200);
+  const preservedUser = await adminDb.collection("users").doc("employee-team-access").get();
+  assert.equal(preservedUser.exists, true);
+  assert.equal(preservedUser.data()?.fullName, "FUNCIONÁRIO TESTE");
+
+  const audits = await adminDb.collection("identityLinkAuditLogs").where("operationalUserId", "==", "employee-team-access").get();
+  await Promise.all(audits.docs.map((item: any) => item.ref.delete()));
+  const approvals = await adminDb.collection("identityLinkApprovals").where("operationalUserId", "==", "employee-team-access").get();
+  await Promise.all(approvals.docs.map((item: any) => item.ref.delete()));
+  const accessAudits = await adminDb.collection("identityAccessAuditLogs").where("operationalUserId", "==", "employee-team-access").get();
+  await Promise.all(accessAudits.docs.map((item: any) => item.ref.delete()));
+  await adminDb.collection("identityAccessRequests").doc("auth-team-access").delete();
+  await adminDb.collection("users").doc("employee-team-access").delete();
+  await adminDb.collection("users").doc("employee-team-duplicate").delete();
+  await adminAuth.deleteUser("auth-team-access");
 });
 
 test("procedimento recusa ambiente administrativo não habilitado", async () => {

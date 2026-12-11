@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { 
   Plus, 
   Search, 
@@ -10,7 +10,9 @@ import {
   UserPlus,
   Save,
   ShieldCheck,
-  Edit2
+  Edit2,
+  UserCheck,
+  Lock
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
@@ -46,15 +48,14 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { toast } from "@/hooks/use-toast"
 import { 
   useFirestore, 
+  useAuth,
   useCollection, 
-  useMemoFirebase, 
-  setDocumentNonBlocking, 
-  deleteDocumentNonBlocking,
-  updateDocumentNonBlocking
+  useMemoFirebase
 } from "@/firebase"
-import { collection, doc } from "firebase/firestore"
+import { collection, doc, setDoc, updateDoc } from "firebase/firestore"
 import { useRouter } from "next/navigation"
 import { cn } from "@/lib/utils"
+import { resolveTeamAccessStatus } from "@/lib/auth/team-access"
 
 const DEPARTMENTS_LIST = [
   "Fiscal", "Pessoal", "Contábil", "Financeiro", "Comercial", "Administrativo"
@@ -62,11 +63,14 @@ const DEPARTMENTS_LIST = [
 
 export default function EquipePage() {
   const firestore = useFirestore()
+  const auth = useAuth()
   const router = useRouter()
   const [searchTerm, setSearchTerm] = useState("")
   const [isInviteOpen, setIsInviteOpen] = useState(false)
   const [isEditOpen, setIsEditOpen] = useState(false)
   const [selectedMember, setSelectedMember] = useState<any>(null)
+  const [accessRequests, setAccessRequests] = useState<any[]>([])
+  const [accessBusy, setAccessBusy] = useState<string | null>(null)
   
   const usersQuery = useMemoFirebase(() => collection(firestore, "users"), [firestore])
   const { data: team = [], isLoading } = useCollection(usersQuery)
@@ -76,7 +80,7 @@ export default function EquipePage() {
 
   const [newMember, setNewMember] = useState({
     fullName: "",
-    email: "",
+    loginEmail: "",
     profile: "ASSISTENTE",
     departmentIds: [] as string[],
     status: "ATIVO"
@@ -84,19 +88,40 @@ export default function EquipePage() {
 
   const [editFormData, setEditFormData] = useState({
     fullName: "",
-    email: "",
+    loginEmail: "",
     profile: "",
     departmentIds: [] as string[]
   })
 
-  const handleRegister = () => {
-    if (!newMember.fullName || !newMember.email || !newMember.profile) {
+  const accessApi = async (body?: Record<string, unknown>) => {
+    const token = await auth.currentUser?.getIdToken()
+    if (!token) throw new Error("Sessão administrativa expirada.")
+    const response = await fetch("/api/auth/team-access", {
+      method: body ? "POST" : "GET",
+      cache: "no-store",
+      headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(payload.error || "Operação de acesso recusada.")
+    return payload
+  }
+
+  const refreshAccessRequests = async () => {
+    const payload = await accessApi().catch(() => ({ requests: [] }))
+    setAccessRequests(payload.requests || [])
+  }
+
+  useEffect(() => { if (auth.currentUser) void refreshAccessRequests() }, [auth.currentUser])
+
+  const handleRegister = async () => {
+    if (!newMember.fullName || !newMember.loginEmail || !newMember.profile) {
       toast({ title: "Erro", description: "Nome, e-mail e perfil são obrigatórios.", variant: "destructive" })
       return
     }
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newMember.email)) {
-      toast({ title: "Erro", description: "Informe um e-mail vÃ¡lido para o colaborador.", variant: "destructive" })
+    if (!/^[^\s@]+@gmail\.com$/i.test(newMember.loginEmail)) {
+      toast({ title: "Erro", description: "Informe o Gmail individual do colaborador.", variant: "destructive" })
       return
     }
 
@@ -104,54 +129,84 @@ export default function EquipePage() {
     const userRef = doc(firestore, "users", userId)
     
     const userData = {
-      ...newMember,
-      email: newMember.email.trim().toLowerCase(),
+      fullName: newMember.fullName,
+      profile: newMember.profile,
+      departmentIds: newMember.departmentIds,
+      status: newMember.status,
       id: userId,
       createdAt: new Date().toISOString()
     }
-
-    setIsInviteOpen(false)
-    setDocumentNonBlocking(userRef, userData, { merge: true })
-    
-    setNewMember({ fullName: "", email: "", profile: "ASSISTENTE", departmentIds: [], status: "ATIVO" })
-    toast({ title: "Colaborador Cadastrado!", description: "Perfil operacional criado sem conceder acesso Firebase automaticamente." })
+    try {
+      await setDoc(userRef, userData, { merge: true })
+      await accessApi({ action: "CONFIGURE_EMAIL", operationalUserId: userId, loginEmail: newMember.loginEmail })
+      setIsInviteOpen(false)
+      setNewMember({ fullName: "", loginEmail: "", profile: "ASSISTENTE", departmentIds: [], status: "ATIVO" })
+      toast({ title: "Colaborador cadastrado", description: "Gmail aguardando autenticação e confirmação administrativa." })
+    } catch (error) {
+      toast({ title: "Cadastro incompleto", description: error instanceof Error ? error.message : "Falha ao configurar acesso.", variant: "destructive" })
+    }
   }
 
   const handleOpenEdit = (member: any) => {
     setSelectedMember(member)
     setEditFormData({
       fullName: member.fullName || "",
-      email: member.email || "",
+      loginEmail: member.loginEmail || "",
       profile: member.profile || "ASSISTENTE",
       departmentIds: member.departmentIds || []
     })
     setIsEditOpen(true)
   }
 
-  const handleUpdateMember = () => {
-    if (!selectedMember || !editFormData.email) return
+  const handleUpdateMember = async () => {
+    if (!selectedMember || !editFormData.loginEmail) return
     
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(editFormData.email)) {
-      toast({ title: "Erro", description: "Informe um e-mail vÃ¡lido para o colaborador.", variant: "destructive" })
+    if (!/^[^\s@]+@gmail\.com$/i.test(editFormData.loginEmail)) {
+      toast({ title: "Erro", description: "Informe o Gmail individual do colaborador.", variant: "destructive" })
       return
     }
     
     const userRef = doc(firestore, "users", selectedMember.id)
-    updateDocumentNonBlocking(userRef, {
-      ...editFormData,
-      email: editFormData.email.trim().toLowerCase(),
-      updatedAt: new Date().toISOString()
-    })
-
-    setIsEditOpen(false)
-    toast({ title: "Perfil Atualizado!", description: "As regras do colaborador foram salvas." })
+    try {
+      await updateDoc(userRef, {
+        fullName: editFormData.fullName,
+        profile: editFormData.profile,
+        departmentIds: editFormData.departmentIds,
+        updatedAt: new Date().toISOString()
+      })
+      if (editFormData.loginEmail !== selectedMember.loginEmail) {
+        await accessApi({ action: "CONFIGURE_EMAIL", operationalUserId: selectedMember.id, loginEmail: editFormData.loginEmail })
+      }
+      setIsEditOpen(false)
+      toast({ title: "Perfil atualizado", description: "O ID operacional e os históricos foram preservados." })
+    } catch (error) {
+      toast({ title: "Alteração recusada", description: error instanceof Error ? error.message : "Falha ao atualizar.", variant: "destructive" })
+    }
   }
 
-  const handleDeleteMember = (id: string) => {
-    if (confirm("Deseja realmente remover esta identidade operacional?")) {
-      deleteDocumentNonBlocking(doc(firestore, "users", id))
-      toast({ title: "Membro removido", variant: "destructive" })
-    }
+  const handleDeactivateMember = async (member: any) => {
+    if (!confirm("Inativar o funcionário preservando processos, demandas e auditorias?")) return
+    try {
+      setAccessBusy(member.id)
+      if (member.authUid) await accessApi({ action: "BLOCK", operationalUserId: member.id, confirmedIdentity: true })
+      await updateDoc(doc(firestore, "users", member.id), { status: "INATIVO", updatedAt: new Date().toISOString() })
+      toast({ title: "Funcionário inativado", description: "Históricos preservados e novos acessos bloqueados." })
+    } catch (error) {
+      toast({ title: "Inativação recusada", description: error instanceof Error ? error.message : "Falha ao bloquear acesso.", variant: "destructive" })
+    } finally { setAccessBusy(null) }
+  }
+
+  const activateMember = async (member: any) => {
+    const request = accessRequests.find((item) => item.email === member.loginEmail)
+    if (!request || !confirm(`Confirmar presencialmente a identidade de ${member.fullName} e ativar ${member.loginEmail}?`)) return
+    try {
+      setAccessBusy(member.id)
+      await accessApi({ action: "ACTIVATE", operationalUserId: member.id, authUid: request.authUid, confirmedIdentity: true })
+      await refreshAccessRequests()
+      toast({ title: "Acesso individual ativado", description: "O vínculo foi criado com aprovação de uso único e auditoria." })
+    } catch (error) {
+      toast({ title: "Ativação recusada", description: error instanceof Error ? error.message : "Falha ao ativar.", variant: "destructive" })
+    } finally { setAccessBusy(null) }
   }
 
   const toggleDept = (dept: string, isEdit: boolean) => {
@@ -174,7 +229,7 @@ export default function EquipePage() {
 
   const filteredTeam = (team || []).filter(m => 
     m.fullName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    m.email?.toLowerCase().includes(searchTerm.toLowerCase())
+    m.loginEmail?.toLowerCase().includes(searchTerm.toLowerCase())
   )
 
   return (
@@ -239,7 +294,7 @@ export default function EquipePage() {
                       </div>
                     </TableCell>
                     <TableCell className="text-xs font-semibold text-[#39586D] lowercase">
-                      {member.email || "sem e-mail"}
+                      {member.loginEmail || "não configurado"}
                     </TableCell>
                     <TableCell>
                       <div className="flex flex-wrap gap-1">
@@ -262,8 +317,8 @@ export default function EquipePage() {
                       </Badge>
                     </TableCell>
                     <TableCell>
-                      <Badge className="bg-emerald-50 text-emerald-700 border-none text-[9px] font-medium">
-                        {member.status || 'ATIVO'}
+                      <Badge className="bg-slate-100 text-slate-700 border-none text-[9px] font-medium">
+                        {resolveTeamAccessStatus(member).replaceAll("_", " ")}
                       </Badge>
                     </TableCell>
                     <TableCell className="text-right">
@@ -275,15 +330,25 @@ export default function EquipePage() {
                           <DropdownMenuItem className="gap-2 text-xs font-bold uppercase cursor-pointer" onClick={() => handleOpenEdit(member)}>
                             <Edit2 className="h-3.5 w-3.5 text-[#2563EB]" /> Editar Regras
                           </DropdownMenuItem>
+                          {accessRequests.some((item) => item.email === member.loginEmail) && !member.authUid && (
+                            <DropdownMenuItem className="gap-2 text-xs font-bold uppercase cursor-pointer" onClick={() => activateMember(member)} disabled={accessBusy === member.id}>
+                              <UserCheck className="h-3.5 w-3.5 text-emerald-600" /> Confirmar e ativar Gmail
+                            </DropdownMenuItem>
+                          )}
+                          {member.authUid && (
+                            <DropdownMenuItem className="gap-2 text-xs font-bold uppercase cursor-pointer" onClick={() => accessApi({ action: "BLOCK", operationalUserId: member.id, confirmedIdentity: true }).then(() => toast({ title: "Acesso bloqueado" })).catch((error) => toast({ title: "Bloqueio recusado", description: error.message, variant: "destructive" }))}>
+                              <Lock className="h-3.5 w-3.5 text-amber-600" /> Bloquear acesso
+                            </DropdownMenuItem>
+                          )}
                           <DropdownMenuItem className="gap-2 text-xs font-bold uppercase cursor-pointer" onClick={() => router.push('/equipe/permissoes')}>
                             <ShieldCheck className="h-3.5 w-3.5 text-[#2574A9]" /> Permissões Avançadas
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem 
                             className="gap-2 text-xs font-bold text-[#E74C3C] cursor-pointer uppercase" 
-                            onClick={() => handleDeleteMember(member.id)}
+                            onClick={() => handleDeactivateMember(member)}
                           >
-                            <Trash2 className="h-3.5 w-3.5" /> Remover Perfil
+                            <Trash2 className="h-3.5 w-3.5" /> Inativar funcionário
                           </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
@@ -328,8 +393,8 @@ export default function EquipePage() {
                 <Input 
                   type="email"
                   placeholder="colaborador@empresa.com" 
-                  value={newMember.email} 
-                  onChange={(e) => setNewMember({...newMember, email: e.target.value.trim().toLowerCase()})}
+                  value={newMember.loginEmail}
+                  onChange={(e) => setNewMember({...newMember, loginEmail: e.target.value.trim().toLowerCase()})}
                   className="border-[#D2D7DB] font-bold lowercase h-11"
                 />
                 <p className="text-[9px] font-bold text-[#98A7AA] uppercase">O e-mail não cria nem vincula uma conta Firebase automaticamente.</p>
@@ -414,8 +479,8 @@ export default function EquipePage() {
                 <Label className="text-[10px] font-black uppercase text-[#98A7AA] tracking-widest">E-mail de Login</Label>
                 <Input 
                   type="email"
-                  value={editFormData.email} 
-                  onChange={(e) => setEditFormData({...editFormData, email: e.target.value.trim().toLowerCase()})}
+                  value={editFormData.loginEmail}
+                  onChange={(e) => setEditFormData({...editFormData, loginEmail: e.target.value.trim().toLowerCase()})}
                   className="border-[#D2D7DB] font-bold lowercase h-11"
                 />
                 <p className="text-[9px] font-bold text-[#98A7AA] uppercase">Alterar o e-mail não modifica o vínculo individual de autenticação.</p>

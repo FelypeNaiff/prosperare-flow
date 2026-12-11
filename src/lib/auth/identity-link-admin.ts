@@ -10,7 +10,7 @@ type IdentityLinkInput = {
 };
 
 type IdentityLinkResult = {
-  status: "CREATED" | "ALREADY_LINKED" | "ROLLED_BACK";
+  status: "CREATED" | "ALREADY_LINKED" | "DEACTIVATED" | "ROLLED_BACK";
   authUid: string;
   operationalUserId: string;
   operationId: string;
@@ -58,7 +58,7 @@ function timestampMillis(value: unknown) {
 }
 
 function assertUsableApproval(approvalData: FirebaseFirestore.DocumentData | undefined, expected: {
-  action: "CREATE_IDENTITY_LINK" | "ROLLBACK_IDENTITY_LINK";
+  action: "CREATE_IDENTITY_LINK" | "DEACTIVATE_IDENTITY_LINK" | "ROLLBACK_IDENTITY_LINK";
   authUid: string;
   operationalUserId: string;
   sourceOperationId?: string;
@@ -177,7 +177,7 @@ export async function activateIdentityLink(db: Firestore, auth: Pick<Auth, "getU
     }
 
     transaction.set(linkRef, { operationalUserId });
-    transaction.update(userRef, { authUid });
+    transaction.update(userRef, { authUid, accessStatus: "ATIVO" });
     consumeApproval(transaction, approvalRef, operationId, executor.authUid);
     transaction.create(auditRef, {
       type: "IDENTITY_LINK_CREATED",
@@ -194,6 +194,59 @@ export async function activateIdentityLink(db: Firestore, auth: Pick<Auth, "getU
       createdAt: FieldValue.serverTimestamp(),
     });
     return { status: "CREATED", authUid, operationalUserId, operationId };
+  });
+}
+
+export async function deactivateIdentityLink(db: Firestore, auth: Pick<Auth, "verifyIdToken">, input: IdentityLinkInput): Promise<IdentityLinkResult> {
+  assertTrustedAdministrativeEnvironment(db);
+  const authUid = required(input.authUid, "Auth UID");
+  const operationalUserId = required(input.operationalUserId, "ID operacional");
+  const approvalId = required(input.approvalId, "Aprovação");
+  const operationId = required(input.operationId, "ID da operação");
+  const executor = await authenticateExecutor(auth, input.executorIdToken);
+
+  return db.runTransaction(async (transaction) => {
+    const userRef = db.collection("users").doc(operationalUserId);
+    const linkRef = db.collection("authIdentityLinks").doc(authUid);
+    const executorRef = db.collection("users").doc(executor.operationalUserId);
+    const executorLinkRef = db.collection("authIdentityLinks").doc(executor.authUid);
+    const approvalRef = db.collection("identityLinkApprovals").doc(approvalId);
+    const auditRef = db.collection("identityLinkAuditLogs").doc(operationId);
+    const [user, link, executorUser, executorLink, approval, audit] = await Promise.all([
+      transaction.get(userRef), transaction.get(linkRef), transaction.get(executorRef),
+      transaction.get(executorLinkRef), transaction.get(approvalRef), transaction.get(auditRef),
+    ]);
+    if (!user.exists || !link.exists) throw new IdentityLinkAdminError("Vínculo individual não encontrado.", "NOT_FOUND");
+    const executorData = executorUser.data();
+    if (!executorUser.exists || String(executorData?.status || "").toUpperCase() !== "ATIVO"
+      || !["ADMINISTRADOR", "SÓCIO"].includes(String(executorData?.profile || executorData?.role || "").toUpperCase())) {
+      throw new IdentityLinkAdminError("Executor operacional inválido.", "UNAUTHORIZED");
+    }
+    const executorUserAuthUid = String(executorData?.authUid || "").trim();
+    const executorLinkOperationalId = String(executorLink.data()?.operationalUserId || "").trim();
+    if (executorUserAuthUid !== executor.authUid || executorLinkOperationalId !== executor.operationalUserId) {
+      throw new IdentityLinkAdminError("Vínculo do executor administrativo inconsistente.", "UNAUTHORIZED");
+    }
+    if (String(user.data()?.authUid || "") !== authUid || String(link.data()?.operationalUserId || "") !== operationalUserId) {
+      throw new IdentityLinkAdminError("Vínculo individual divergente.", "CONFLICT");
+    }
+    if (audit.exists) throw new IdentityLinkAdminError("ID de operação já utilizado.", "CONFLICT");
+    const approvalData = approval.data();
+    if (!approval.exists) throw new IdentityLinkAdminError("Aprovação nominal ausente.", "UNAUTHORIZED");
+    assertUsableApproval(approvalData, { action: "DEACTIVATE_IDENTITY_LINK", authUid, operationalUserId });
+    transaction.delete(linkRef);
+    transaction.update(userRef, { authUid: FieldValue.delete(), accessStatus: "BLOQUEADO" });
+    consumeApproval(transaction, approvalRef, operationId, executor.authUid);
+    transaction.create(auditRef, {
+      type: "IDENTITY_LINK_DEACTIVATED", authUid, operationalUserId,
+      executorAuthUid: executor.authUid, executorOperationalUserId: executor.operationalUserId,
+      approvalId, approvedByAuthUid: approvalData.approvedByAuthUid,
+      approvedByOperationalUserId: approvalData.approvedByOperationalUserId,
+      approvalReference: approvalData.approvalReference || null,
+      previousLinkOperationalUserId: operationalUserId, previousUserAuthUid: authUid,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return { status: "DEACTIVATED", authUid, operationalUserId, operationId };
   });
 }
 
@@ -222,7 +275,7 @@ export async function rollbackIdentityLink(db: Firestore, auth: Pick<Auth, "veri
       transaction.get(executorLinkRef),
       transaction.get(approvalRef),
     ]);
-    if (!audit.exists || audit.data()?.type !== "IDENTITY_LINK_CREATED") {
+    if (!audit.exists || !["IDENTITY_LINK_CREATED", "IDENTITY_LINK_DEACTIVATED"].includes(audit.data()?.type)) {
       throw new IdentityLinkAdminError("Operação original não encontrada.", "NOT_FOUND");
     }
     const authUid = required(String(audit.data()?.authUid || ""), "Auth UID auditado");
@@ -250,21 +303,30 @@ export async function rollbackIdentityLink(db: Firestore, auth: Pick<Auth, "veri
     if (rollbackAudit.exists) throw new IdentityLinkAdminError("ID de rollback já utilizado.", "CONFLICT");
     if (!approval.exists) throw new IdentityLinkAdminError("Aprovação nominal de rollback ausente.", "UNAUTHORIZED");
     assertUsableApproval(approvalData, { action: "ROLLBACK_IDENTITY_LINK", authUid, operationalUserId, sourceOperationId: operationId });
+    const sourceType = String(audit.data()?.type || "");
     const linkRef = db.collection("authIdentityLinks").doc(authUid);
     const userRef = db.collection("users").doc(operationalUserId);
     const [link, user] = await Promise.all([transaction.get(linkRef), transaction.get(userRef)]);
-    if (String(link.data()?.operationalUserId || "") !== operationalUserId || String(user.data()?.authUid || "") !== authUid) {
+    const linkedNow = String(link.data()?.operationalUserId || "") === operationalUserId && String(user.data()?.authUid || "") === authUid;
+    const unlinkedNow = !link.exists && !String(user.data()?.authUid || "");
+    if ((sourceType === "IDENTITY_LINK_CREATED" && !linkedNow) || (sourceType === "IDENTITY_LINK_DEACTIVATED" && !unlinkedNow)) {
       throw new IdentityLinkAdminError("Estado atual divergiu; rollback automático bloqueado.", "CONFLICT");
     }
 
     const previousLink = audit.data()?.previousLinkOperationalUserId;
     const previousAuthUid = audit.data()?.previousUserAuthUid;
-    if (previousLink) transaction.set(linkRef, { operationalUserId: previousLink });
-    else transaction.delete(linkRef);
-    transaction.update(userRef, { authUid: previousAuthUid || FieldValue.delete() });
+    if (sourceType === "IDENTITY_LINK_DEACTIVATED") {
+      transaction.set(linkRef, { operationalUserId: previousLink });
+      transaction.update(userRef, { authUid: previousAuthUid, accessStatus: "ATIVO" });
+    } else {
+      if (previousLink) transaction.set(linkRef, { operationalUserId: previousLink });
+      else transaction.delete(linkRef);
+      transaction.update(userRef, { authUid: previousAuthUid || FieldValue.delete(), accessStatus: "BLOQUEADO" });
+    }
     consumeApproval(transaction, approvalRef, rollbackOperationId, executor.authUid);
     transaction.create(rollbackAuditRef, {
       type: "IDENTITY_LINK_ROLLED_BACK",
+      sourceOperationType: sourceType,
       sourceOperationId: operationId,
       authUid,
       operationalUserId,

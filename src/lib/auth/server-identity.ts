@@ -13,7 +13,7 @@ export class AuthenticatedIdentityError extends Error {
   }
 }
 
-async function verifyRequestToken(request: Request) {
+export async function verifyFirebaseRequestToken(request: Request) {
   const header = request.headers.get("authorization") || "";
   if (!header.startsWith("Bearer ")) {
     throw new AuthenticatedIdentityError("Autenticação obrigatória.", 401);
@@ -49,7 +49,7 @@ export async function resolveIdentityForToken(token: DecodedIdToken) {
 }
 
 export async function authenticateOperationalRequest(request: Request) {
-  const token = await verifyRequestToken(request);
+  const token = await verifyFirebaseRequestToken(request);
   const profile = await resolveIdentityForToken(token);
   return { token, profile };
 }

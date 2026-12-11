@@ -5,7 +5,7 @@ import { FirebaseApp } from 'firebase/app';
 import { Firestore } from 'firebase/firestore';
 import { Auth, User, onAuthStateChanged } from 'firebase/auth';
 import { auth as authInstance, firestore as firestoreInstance, firebaseApp as appInstance } from './init';
-import { fetchOperationalIdentity } from '@/lib/auth/client-identity';
+import { fetchOperationalIdentity, requestIndividualAccess } from '@/lib/auth/client-identity';
 
 interface UserAuthState {
   user: User | null;
@@ -59,6 +59,7 @@ export const FirebaseProvider: React.FC<{ children: ReactNode }> = ({ children }
             userLoaded: true,
           }));
         } catch {
+          await requestIndividualAccess(firebaseUser).catch(() => undefined);
           setState(prev => ({
             ...prev,
             user: firebaseUser,

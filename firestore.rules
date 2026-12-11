@@ -106,9 +106,12 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow read: if activeStaff() || (activeUser() && operationalUserId() == userId);
-      allow create: if administrator() && !('authUid' in request.resource.data);
+      allow create: if administrator()
+        && !request.resource.data.keys().hasAny(['authUid', 'loginEmail', 'accessStatus', 'accessUpdatedBy']);
       allow update: if administrator()
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['authUid']);
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'authUid', 'loginEmail', 'accessStatus', 'accessUpdatedBy', 'accessUpdatedAt'
+        ]);
       allow delete: if administrator();
     }
 
@@ -121,6 +124,14 @@ service cloud.firestore {
     }
 
     match /identityLinkAuditLogs/{auditId} {
+      allow read, write: if false;
+    }
+
+    match /identityAccessRequests/{requestId} {
+      allow read, write: if false;
+    }
+
+    match /identityAccessAuditLogs/{auditId} {
       allow read, write: if false;
     }
 
