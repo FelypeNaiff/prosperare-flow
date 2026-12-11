@@ -123,6 +123,10 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /identityLinkAdminGrants/{authUid} {
+      allow read, write: if false;
+    }
+
     match /identityLinkAuditLogs/{auditId} {
       allow read, write: if false;
     }

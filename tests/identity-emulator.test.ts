@@ -15,6 +15,7 @@ let activateIdentityLink: any;
 let rollbackIdentityLink: any;
 let IdentityLinkAdminError: any;
 let teamAccessPost: any;
+let teamAccessGet: any;
 let accessRequestPost: any;
 let adminExecutorToken: string;
 let felypeBootstrapToken: string;
@@ -22,8 +23,8 @@ let felypeBootstrapToken: string;
 const felypeId = "ZmkUQH6UULeieOeQqrmpJARK76B2";
 const thalyssonCanonicalId = "IQd0FcRXSWUZdftKUl9ElQDrYwK2";
 const thalyssonHistoricalId = "xbm3sap8h";
-const authUids = ["auth-admin", "auth-a", "auth-b", "auth-inactive", "auth-unlinked", "auth-client", "auth-conflict", felypeId, thalyssonCanonicalId];
-const operationalIds = ["operational-admin", "employee-a", "employee-b", "inactive-user", "client-user", "conflict-a", "conflict-b", felypeId, thalyssonCanonicalId, thalyssonHistoricalId];
+const authUids = ["auth-admin", "auth-admin-no-claim", "auth-a", "auth-b", "auth-inactive", "auth-unlinked", "auth-client", "auth-conflict", felypeId, thalyssonCanonicalId];
+const operationalIds = ["operational-admin", "operational-admin-no-claim", "employee-a", "employee-b", "inactive-user", "client-user", "conflict-a", "conflict-b", felypeId, thalyssonCanonicalId, thalyssonHistoricalId];
 
 function approvalWindow(minutes = 15) {
   const now = Date.now();
@@ -36,13 +37,15 @@ before(async () => {
   ({ authenticateFiscalRequest } = await import("../src/lib/fiscal/access"));
   ({ GET: identityRouteGet } = await import("../src/app/api/auth/identity/route"));
   ({ activateIdentityLink, rollbackIdentityLink, IdentityLinkAdminError } = await import("../src/lib/auth/identity-link-admin"));
-  ({ POST: teamAccessPost } = await import("../src/app/api/auth/team-access/route"));
+  ({ POST: teamAccessPost, GET: teamAccessGet } = await import("../src/app/api/auth/team-access/route"));
   ({ POST: accessRequestPost } = await import("../src/app/api/auth/access-request/route"));
   for (const uid of authUids) await adminAuth.createUser({ uid, email: `${uid}@example.test`, password: "Test-only-123!" });
   await adminAuth.setCustomUserClaims("auth-admin", { identityLinkAdmin: true, operationalUserId: "operational-admin" });
   await adminAuth.setCustomUserClaims(felypeId, { identityLinkAdmin: true, operationalUserId: felypeId, preservedClaim: "kept" });
+  const grantWindow = approvalWindow();
   await Promise.all([
     adminDb.collection("users").doc("operational-admin").set({ authUid: "auth-admin", status: "ATIVO", profile: "ADMINISTRADOR", pin: "1234" }),
+    adminDb.collection("users").doc("operational-admin-no-claim").set({ authUid: "auth-admin-no-claim", status: "ATIVO", profile: "ADMINISTRADOR" }),
     adminDb.collection("users").doc("employee-a").set({ authUid: "auth-a", status: "ATIVO", profile: "ASSISTENTE", fullName: "MESMO NOME" }),
     adminDb.collection("users").doc("employee-b").set({ authUid: "auth-b", status: "ATIVO", profile: "ASSISTENTE", fullName: "MESMO NOME" }),
     adminDb.collection("users").doc("inactive-user").set({ authUid: "auth-inactive", status: "INATIVO", profile: "ASSISTENTE" }),
@@ -53,12 +56,23 @@ before(async () => {
     adminDb.collection("users").doc(thalyssonCanonicalId).set({ authUid: thalyssonCanonicalId, status: "ATIVO", profile: "ADMINISTRADOR", fullName: "THALYSSON LUIZ" }),
     adminDb.collection("users").doc(thalyssonHistoricalId).set({ status: "ATIVO", profile: "ADMINISTRADOR", fullName: "THALYSSON LUIZ", historicalMarker: true }),
     adminDb.collection("authIdentityLinks").doc("auth-admin").set({ operationalUserId: "operational-admin" }),
+    adminDb.collection("authIdentityLinks").doc("auth-admin-no-claim").set({ operationalUserId: "operational-admin-no-claim" }),
     adminDb.collection("authIdentityLinks").doc("auth-a").set({ operationalUserId: "employee-a" }),
     adminDb.collection("authIdentityLinks").doc("auth-b").set({ operationalUserId: "employee-b" }),
     adminDb.collection("authIdentityLinks").doc("auth-inactive").set({ operationalUserId: "inactive-user" }),
     adminDb.collection("authIdentityLinks").doc("auth-client").set({ operationalUserId: "client-user" }),
     adminDb.collection("authIdentityLinks").doc("auth-conflict").set({ operationalUserId: "conflict-b" }),
     adminDb.collection("authIdentityLinks").doc(thalyssonCanonicalId).set({ operationalUserId: thalyssonCanonicalId }),
+    adminDb.collection("identityLinkAdminGrants").doc("auth-admin").set({
+      ...grantWindow, status: "ACTIVE", executorAuthUid: "auth-admin", operationalUserId: "operational-admin",
+      allowedActions: ["CREATE_IDENTITY_LINK", "DEACTIVATE_IDENTITY_LINK", "ROLLBACK_IDENTITY_LINK"],
+      approvedByAuthUid: "owner-auth", approvalReference: "emulator-admin-grant",
+    }),
+    adminDb.collection("identityLinkAdminGrants").doc(felypeId).set({
+      ...grantWindow, status: "ACTIVE", executorAuthUid: felypeId, operationalUserId: felypeId,
+      allowedActions: ["CREATE_IDENTITY_LINK", "DEACTIVATE_IDENTITY_LINK", "ROLLBACK_IDENTITY_LINK"],
+      approvedByAuthUid: felypeId, approvalReference: "emulator-felype-bootstrap",
+    }),
   ]);
   const authEmulatorHost = process.env.FIREBASE_AUTH_EMULATOR_HOST || "127.0.0.1:9099";
   const response = await fetch(`http://${authEmulatorHost}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake`, {
@@ -80,6 +94,7 @@ before(async () => {
 after(async () => {
   await Promise.all(operationalIds.map((id) => adminDb.collection("users").doc(id).delete()));
   await Promise.all(authUids.map((uid) => adminDb.collection("authIdentityLinks").doc(uid).delete()));
+  await Promise.all(["auth-admin", felypeId].map((uid) => adminDb.collection("identityLinkAdminGrants").doc(uid).delete()));
   await Promise.all(authUids.map((uid) => adminAuth.deleteUser(uid)));
 });
 
@@ -384,6 +399,20 @@ test("Gestão de Equipes configura Gmail, impede duplicidade e ativa somente ap�
   const adminRequest = (body: Record<string, unknown>) => new Request("http://localhost/api/auth/team-access", {
     method: "POST", headers: { Authorization: `Bearer ${adminExecutorToken}`, "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
+  const createdResponse = await teamAccessPost(adminRequest({
+    action: "CREATE_USER", fullName: "NOVO FUNCIONÁRIO", loginEmail: "novo.cadastro@gmail.com",
+    profile: "ASSISTENTE", departmentIds: ["Fiscal"],
+  }));
+  assert.equal(createdResponse.status, 201);
+  const createdPayload = await createdResponse.json() as { operationalUserId: string };
+  const createdUser = await adminDb.collection("users").doc(createdPayload.operationalUserId).get();
+  assert.equal(createdUser.data()?.profile, "ASSISTENTE");
+  const duplicateCreate = await teamAccessPost(adminRequest({
+    action: "CREATE_USER", fullName: "NÃO DEVE EXISTIR", loginEmail: "novo.cadastro@gmail.com",
+    profile: "ADMINISTRADOR", departmentIds: [],
+  }));
+  assert.equal(duplicateCreate.status, 400);
+  assert.equal((await adminDb.collection("users").where("loginEmail", "==", "novo.cadastro@gmail.com").get()).size, 1);
   const configured = await teamAccessPost(adminRequest({ action: "CONFIGURE_EMAIL", operationalUserId: "employee-team-access", loginEmail: "funcionario.flow@gmail.com" }));
   assert.equal(configured.status, 200);
   const duplicate = await teamAccessPost(adminRequest({ action: "CONFIGURE_EMAIL", operationalUserId: "employee-team-duplicate", loginEmail: "funcionario.flow@gmail.com" }));
@@ -399,6 +428,10 @@ test("Gestão de Equipes configura Gmail, impede duplicidade e ativa somente ap�
     method: "POST", headers: { Authorization: `Bearer ${employeeToken}` },
   }));
   assert.equal(requested.status, 202);
+  const repeatedRequest = await accessRequestPost(new Request("http://localhost/api/auth/access-request", {
+    method: "POST", headers: { Authorization: `Bearer ${employeeToken}` },
+  }));
+  assert.equal(repeatedRequest.status, 202);
   assert.equal((await adminDb.collection("users").doc("auth-team-access").get()).exists, false);
 
   const activated = await teamAccessPost(adminRequest({
@@ -440,9 +473,35 @@ test("Gestão de Equipes configura Gmail, impede duplicidade e ativa somente ap�
   const accessAudits = await adminDb.collection("identityAccessAuditLogs").where("operationalUserId", "==", "employee-team-access").get();
   await Promise.all(accessAudits.docs.map((item: any) => item.ref.delete()));
   await adminDb.collection("identityAccessRequests").doc("auth-team-access").delete();
+  await adminDb.collection("identityAccessAuditLogs").where("operationalUserId", "==", createdPayload.operationalUserId).get()
+    .then((snapshot: any) => Promise.all(snapshot.docs.map((item: any) => item.ref.delete())));
+  await adminDb.collection("users").doc(createdPayload.operationalUserId).delete();
   await adminDb.collection("users").doc("employee-team-access").delete();
   await adminDb.collection("users").doc("employee-team-duplicate").delete();
   await adminAuth.deleteUser("auth-team-access");
+});
+
+test("claim sem concessão ativa e concessão revogada não autorizam a interface", async () => {
+  const authEmulatorHost = process.env.FIREBASE_AUTH_EMULATOR_HOST || "127.0.0.1:9099";
+  const noClaimSignIn = await fetch(`http://${authEmulatorHost}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "auth-admin-no-claim@example.test", password: "Test-only-123!", returnSecureToken: true }),
+  });
+  const noClaimToken = String((await noClaimSignIn.json()).idToken || "");
+  const withoutClaim = await teamAccessGet(new Request("http://localhost/api/auth/team-access", {
+    headers: { Authorization: `Bearer ${noClaimToken}` },
+  }));
+  assert.equal(withoutClaim.status, 200);
+  assert.equal((await withoutClaim.json()).administrativeAuthorization, false);
+  const grantRef = adminDb.collection("identityLinkAdminGrants").doc("auth-admin");
+  const original = (await grantRef.get()).data();
+  await grantRef.update({ status: "REVOKED" });
+  const response = await teamAccessGet(new Request("http://localhost/api/auth/team-access", {
+    headers: { Authorization: `Bearer ${adminExecutorToken}` },
+  }));
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).administrativeAuthorization, false);
+  await grantRef.set(original);
 });
 
 test("procedimento recusa ambiente administrativo não habilitado", async () => {

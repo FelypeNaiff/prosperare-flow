@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
-import { activateIdentityLink, deactivateIdentityLink, IdentityLinkAdminError } from "@/lib/auth/identity-link-admin";
+import { activateIdentityLink, deactivateIdentityLink, IdentityLinkAdminError, isUsableIdentityLinkAdminGrant } from "@/lib/auth/identity-link-admin";
 import { AuthenticatedIdentityError, authenticateOperationalRequest } from "@/lib/auth/server-identity";
 import { isAdministrativeProfile, normalizeLoginEmail } from "@/lib/auth/team-access";
 import { adminAuth, adminDb } from "@/lib/fiscal/firebase-admin";
@@ -22,14 +22,18 @@ async function administrator(request: Request) {
 
 export async function GET(request: Request) {
   try {
-    await administrator(request);
+    const actor = await administrator(request);
     const snapshot = await adminDb.collection("identityAccessRequests").where("status", "==", "PENDING").limit(100).get();
+    const grant = await adminDb.collection("identityLinkAdminGrants").doc(actor.token.uid).get();
+    const administrativeAuthorization = actor.token.identityLinkAdmin === true
+      && String(actor.token.operationalUserId || "") === actor.profile.id
+      && isUsableIdentityLinkAdminGrant(grant.data(), { authUid: actor.token.uid, operationalUserId: actor.profile.id }, "CREATE_IDENTITY_LINK");
     const requests = snapshot.docs.map((item) => ({
       authUid: item.id,
       email: String(item.data().email || ""),
       status: "PENDING",
     }));
-    return Response.json({ requests }, { headers });
+    return Response.json({ requests, administrativeAuthorization }, { headers });
   } catch (error) {
     if (error instanceof AuthenticatedIdentityError) return Response.json({ error: error.message }, { status: error.status, headers });
     return Response.json({ error: "Não foi possível consultar as ativações." }, { status: 500, headers });
@@ -42,6 +46,34 @@ export async function POST(request: Request) {
     const actor = await administrator(request);
     const input = await request.json() as Record<string, unknown>;
     const action = String(input.action || "");
+    if (action === "CREATE_USER") {
+      const fullName = String(input.fullName || "").trim().toUpperCase();
+      const loginEmail = normalizeLoginEmail(input.loginEmail);
+      const profile = String(input.profile || "ASSISTENTE").trim().toUpperCase();
+      const departmentIds = Array.isArray(input.departmentIds) ? input.departmentIds.map(String) : [];
+      if (!fullName || !["SÓCIO", "ADMINISTRADOR", "SUPERVISOR", "CONTADOR/GESTOR", "ASSISTENTE"].includes(profile)) {
+        throw new Error("Dados do cadastro operacional inválidos.");
+      }
+      if (loginEmail === "pscsucesso@gmail.com") throw new Error("A conta corporativa é reservada à contingência.");
+      const newOperationalUserId = randomUUID();
+      const newUserRef = adminDb.collection("users").doc(newOperationalUserId);
+      await adminDb.runTransaction(async (transaction) => {
+        const duplicate = await transaction.get(adminDb.collection("users").where("loginEmail", "==", loginEmail).limit(1));
+        if (!duplicate.empty) throw new Error("Este Gmail já está reservado para outro funcionário.");
+        transaction.create(newUserRef, {
+          id: newOperationalUserId, fullName, loginEmail, profile, role: profile,
+          departmentIds, status: "ATIVO", accessStatus: "AGUARDANDO_ATIVACAO",
+          createdAt: FieldValue.serverTimestamp(), createdBy: actor.profile.id,
+          accessUpdatedAt: FieldValue.serverTimestamp(), accessUpdatedBy: actor.profile.id,
+        });
+      });
+      await adminDb.collection("identityAccessAuditLogs").doc(randomUUID()).create({
+        type: "OPERATIONAL_USER_CREATED", operationalUserId: newOperationalUserId, loginEmail,
+        actorAuthUid: actor.token.uid, actorOperationalUserId: actor.profile.id,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      return Response.json({ status: "AGUARDANDO_ATIVACAO", operationalUserId: newOperationalUserId }, { status: 201, headers });
+    }
     const operationalUserId = String(input.operationalUserId || "").trim();
     if (!operationalUserId || operationalUserId.includes("/")) throw new Error("Cadastro operacional inválido.");
     if (operationalUserId === actor.profile.id) throw new AuthenticatedIdentityError("O administrador não pode alterar o próprio vínculo por esta tela.", 403);

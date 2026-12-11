@@ -137,8 +137,10 @@ test("ponteiros de identidade não podem ser lidos nem alterados pelo SDK client
 test("aprovações e auditorias de identidade são inacessíveis pelo SDK cliente", async () => {
   const db = dbFor("admin");
   await assertFails(setDoc(doc(db, "identityLinkApprovals", "forged"), { status: "APPROVED" }));
+  await assertFails(setDoc(doc(db, "identityLinkAdminGrants", "forged"), { status: "ACTIVE" }));
   await assertFails(setDoc(doc(db, "identityLinkAuditLogs", "forged"), { type: "IDENTITY_LINK_CREATED" }));
   await assertFails(getDoc(doc(db, "identityLinkApprovals", "forged")));
+  await assertFails(getDoc(doc(db, "identityLinkAdminGrants", "forged")));
   await assertFails(getDoc(doc(db, "identityLinkAuditLogs", "forged")));
   await assertFails(setDoc(doc(db, "identityAccessRequests", "forged"), { status: "PENDING" }));
   await assertFails(setDoc(doc(db, "identityAccessAuditLogs", "forged"), { type: "LOGIN_EMAIL_CONFIGURED" }));

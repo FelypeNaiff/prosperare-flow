@@ -16,6 +16,8 @@ type IdentityLinkResult = {
   operationId: string;
 };
 
+export type IdentityLinkAdminAction = "CREATE_IDENTITY_LINK" | "DEACTIVATE_IDENTITY_LINK" | "ROLLBACK_IDENTITY_LINK";
+
 export class IdentityLinkAdminError extends Error {
   constructor(message: string, public code: "INVALID" | "NOT_FOUND" | "INACTIVE" | "UNAUTHORIZED" | "CONFLICT") {
     super(message);
@@ -57,8 +59,39 @@ function timestampMillis(value: unknown) {
   return Number.isFinite(millis) ? millis : null;
 }
 
+export function isUsableIdentityLinkAdminGrant(grantData: FirebaseFirestore.DocumentData | undefined, executor: {
+  authUid: string;
+  operationalUserId: string;
+}, action: IdentityLinkAdminAction) {
+  const createdAt = timestampMillis(grantData?.createdAt);
+  const expiresAt = timestampMillis(grantData?.expiresAt);
+  const now = Timestamp.now().toMillis();
+  const allowedActions = Array.isArray(grantData?.allowedActions) ? grantData.allowedActions : [];
+  return grantData?.status === "ACTIVE"
+    && grantData?.executorAuthUid === executor.authUid
+    && grantData?.operationalUserId === executor.operationalUserId
+    && allowedActions.includes(action)
+    && Boolean(grantData?.approvedByAuthUid)
+    && Boolean(grantData?.approvalReference)
+    && createdAt !== null
+    && expiresAt !== null
+    && createdAt <= now
+    && expiresAt > now
+    && expiresAt > createdAt
+    && expiresAt - createdAt <= approvalMaxTtlMs();
+}
+
+function assertUsableExecutorGrant(grantData: FirebaseFirestore.DocumentData | undefined, executor: {
+  authUid: string;
+  operationalUserId: string;
+}, action: IdentityLinkAdminAction) {
+  if (!isUsableIdentityLinkAdminGrant(grantData, executor, action)) {
+    throw new IdentityLinkAdminError("Concessão administrativa temporária ausente, vencida ou revogada.", "UNAUTHORIZED");
+  }
+}
+
 function assertUsableApproval(approvalData: FirebaseFirestore.DocumentData | undefined, expected: {
-  action: "CREATE_IDENTITY_LINK" | "DEACTIVATE_IDENTITY_LINK" | "ROLLBACK_IDENTITY_LINK";
+  action: IdentityLinkAdminAction;
   authUid: string;
   operationalUserId: string;
   sourceOperationId?: string;
@@ -117,16 +150,18 @@ export async function activateIdentityLink(db: Firestore, auth: Pick<Auth, "getU
     const linkRef = db.collection("authIdentityLinks").doc(authUid);
     const executorRef = db.collection("users").doc(executor.operationalUserId);
     const executorLinkRef = db.collection("authIdentityLinks").doc(executor.authUid);
+    const executorGrantRef = db.collection("identityLinkAdminGrants").doc(executor.authUid);
     const approvalRef = db.collection("identityLinkApprovals").doc(approvalId);
     const auditRef = db.collection("identityLinkAuditLogs").doc(operationId);
     const usersByAuthUid = db.collection("users").where("authUid", "==", authUid);
     const linksByOperationalId = db.collection("authIdentityLinks").where("operationalUserId", "==", operationalUserId);
 
-    const [user, link, executorUser, executorLink, approval, existingAudit, matchingUsers, matchingLinks] = await Promise.all([
+    const [user, link, executorUser, executorLink, executorGrant, approval, existingAudit, matchingUsers, matchingLinks] = await Promise.all([
       transaction.get(userRef),
       transaction.get(linkRef),
       transaction.get(executorRef),
       transaction.get(executorLinkRef),
+      transaction.get(executorGrantRef),
       transaction.get(approvalRef),
       transaction.get(auditRef),
       transaction.get(usersByAuthUid),
@@ -150,6 +185,7 @@ export async function activateIdentityLink(db: Firestore, auth: Pick<Auth, "getU
     if (!executorHasNoLink && !executorHasReciprocalLink) {
       throw new IdentityLinkAdminError("Vínculo do executor administrativo inconsistente.", "UNAUTHORIZED");
     }
+    assertUsableExecutorGrant(executorGrant.data(), executor, "CREATE_IDENTITY_LINK");
     const approvalData = approval.data();
 
     const currentLink = String(link.data()?.operationalUserId || "").trim();
@@ -210,11 +246,12 @@ export async function deactivateIdentityLink(db: Firestore, auth: Pick<Auth, "ve
     const linkRef = db.collection("authIdentityLinks").doc(authUid);
     const executorRef = db.collection("users").doc(executor.operationalUserId);
     const executorLinkRef = db.collection("authIdentityLinks").doc(executor.authUid);
+    const executorGrantRef = db.collection("identityLinkAdminGrants").doc(executor.authUid);
     const approvalRef = db.collection("identityLinkApprovals").doc(approvalId);
     const auditRef = db.collection("identityLinkAuditLogs").doc(operationId);
-    const [user, link, executorUser, executorLink, approval, audit] = await Promise.all([
+    const [user, link, executorUser, executorLink, executorGrant, approval, audit] = await Promise.all([
       transaction.get(userRef), transaction.get(linkRef), transaction.get(executorRef),
-      transaction.get(executorLinkRef), transaction.get(approvalRef), transaction.get(auditRef),
+      transaction.get(executorLinkRef), transaction.get(executorGrantRef), transaction.get(approvalRef), transaction.get(auditRef),
     ]);
     if (!user.exists || !link.exists) throw new IdentityLinkAdminError("Vínculo individual não encontrado.", "NOT_FOUND");
     const executorData = executorUser.data();
@@ -227,6 +264,7 @@ export async function deactivateIdentityLink(db: Firestore, auth: Pick<Auth, "ve
     if (executorUserAuthUid !== executor.authUid || executorLinkOperationalId !== executor.operationalUserId) {
       throw new IdentityLinkAdminError("Vínculo do executor administrativo inconsistente.", "UNAUTHORIZED");
     }
+    assertUsableExecutorGrant(executorGrant.data(), executor, "DEACTIVATE_IDENTITY_LINK");
     if (String(user.data()?.authUid || "") !== authUid || String(link.data()?.operationalUserId || "") !== operationalUserId) {
       throw new IdentityLinkAdminError("Vínculo individual divergente.", "CONFLICT");
     }
@@ -267,12 +305,14 @@ export async function rollbackIdentityLink(db: Firestore, auth: Pick<Auth, "veri
     const rollbackAuditRef = db.collection("identityLinkAuditLogs").doc(rollbackOperationId);
     const executorRef = db.collection("users").doc(executor.operationalUserId);
     const executorLinkRef = db.collection("authIdentityLinks").doc(executor.authUid);
+    const executorGrantRef = db.collection("identityLinkAdminGrants").doc(executor.authUid);
     const approvalRef = db.collection("identityLinkApprovals").doc(approvalId);
-    const [audit, rollbackAudit, executorUser, executorLink, approval] = await Promise.all([
+    const [audit, rollbackAudit, executorUser, executorLink, executorGrant, approval] = await Promise.all([
       transaction.get(auditRef),
       transaction.get(rollbackAuditRef),
       transaction.get(executorRef),
       transaction.get(executorLinkRef),
+      transaction.get(executorGrantRef),
       transaction.get(approvalRef),
     ]);
     if (!audit.exists || !["IDENTITY_LINK_CREATED", "IDENTITY_LINK_DEACTIVATED"].includes(audit.data()?.type)) {
@@ -293,6 +333,7 @@ export async function rollbackIdentityLink(db: Firestore, auth: Pick<Auth, "veri
     if (!executorHasNoLink && !executorHasReciprocalLink) {
       throw new IdentityLinkAdminError("Vínculo do executor administrativo inconsistente.", "UNAUTHORIZED");
     }
+    assertUsableExecutorGrant(executorGrant.data(), executor, "ROLLBACK_IDENTITY_LINK");
     const approvalData = approval.data();
     if (approvalData?.status === "CONSUMED"
       && approvalData?.consumedByOperationId === rollbackOperationId

@@ -28,6 +28,7 @@ Nenhum identificador pode ser reutilizado.
 3. Copiar para backup controlado, incluindo `updateTime`:
    - `users/ZmkUQH6UULeieOeQqrmpJARK76B2`
    - `authIdentityLinks/ZmkUQH6UULeieOeQqrmpJARK76B2`, inclusive a confirmação de ausência
+   - `identityLinkAdminGrants/ZmkUQH6UULeieOeQqrmpJARK76B2`, inclusive a confirmação de ausência
    - aprovação e auditoria com os identificadores reservados, inclusive a confirmação de ausência
    - custom claims atuais da conta, sem registrar token de sessão
 4. Confirmar que `users.authUid` está ausente e que não existe outro `users` com o mesmo `authUid`.
@@ -61,12 +62,22 @@ A ativação aceita somente `APPROVED`, exige timestamps válidos e consome o do
 3. Acrescentar temporariamente, sem apagar claims preexistentes:
    - `identityLinkAdmin: true`
    - `operationalUserId: ZmkUQH6UULeieOeQqrmpJARK76B2`
-4. Revogar o token anterior ou exigir nova autenticação para receber as claims atualizadas.
-5. Executar a ativação somente no ambiente administrativo explicitamente habilitado para o projeto exato.
-6. Confirmar reciprocidade entre `authIdentityLinks/{authUid}` e `users/{operationalUserId}.authUid`.
-7. Confirmar a auditoria e o consumo da aprovação.
-8. Remover apenas as claims temporárias, restaurando exatamente as claims anteriores.
-9. Revogar os tokens usados na janela administrativa e exigir nova autenticação.
+4. Criar, pela mesma ferramenta administrativa confiável, `identityLinkAdminGrants/ZmkUQH6UULeieOeQqrmpJARK76B2` com:
+   - `status: ACTIVE`
+   - `executorAuthUid` e `operationalUserId` iguais aos identificadores confirmados de FELYPE
+   - `allowedActions` limitado às operações nominalmente autorizadas
+   - `approvedByAuthUid` e `approvalReference` verificáveis
+   - `createdAt` no servidor e `expiresAt` em até 15 minutos
+5. Revogar o token anterior ou exigir nova autenticação para receber as claims atualizadas.
+6. Confirmar que a Gestão de Equipes informa autorização administrativa efetiva; sem claim e grant válidos o botão de ativação permanece desabilitado.
+7. Executar a ativação somente no ambiente administrativo explicitamente habilitado para o projeto exato.
+8. Confirmar reciprocidade entre `authIdentityLinks/{authUid}` e `users/{operationalUserId}.authUid`.
+9. Confirmar a auditoria e o consumo da aprovação.
+10. Marcar o grant como `REVOKED` ou removê-lo pela ferramenta administrativa confiável.
+11. Remover apenas as claims temporárias, restaurando exatamente as claims anteriores.
+12. Revogar os tokens usados na janela administrativa e exigir nova autenticação.
+
+O navegador não cria claims, grants, aprovações ou vínculos. A interface apenas envia a confirmação nominal e utiliza a janela administrativa que já foi aberta externamente por executor confiável.
 
 ## Conferência funcional
 
@@ -95,6 +106,7 @@ Antes de alterar regras ou retirar a contingência atual:
 - Vínculo existente, parcial, duplicado ou conflitante.
 - `updateTime` diferente do backup aprovado.
 - Aprovação ausente, vencida, revogada, cancelada, consumida ou com validade superior à configurada.
+- Grant administrativo ausente, vencido, revogado, destinado a outro executor ou sem a ação requerida.
 - Claims anteriores não registradas ou impossíveis de restaurar.
 - Executor sem claim temporária verificável ou com vínculo recíproco inconsistente.
 - Falha na auditoria, no consumo atômico ou na validação em homologação.

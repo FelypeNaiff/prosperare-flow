@@ -52,7 +52,7 @@ import {
   useCollection, 
   useMemoFirebase
 } from "@/firebase"
-import { collection, doc, setDoc, updateDoc } from "firebase/firestore"
+import { collection, doc, updateDoc } from "firebase/firestore"
 import { useRouter } from "next/navigation"
 import { cn } from "@/lib/utils"
 import { resolveTeamAccessStatus } from "@/lib/auth/team-access"
@@ -71,6 +71,7 @@ export default function EquipePage() {
   const [selectedMember, setSelectedMember] = useState<any>(null)
   const [accessRequests, setAccessRequests] = useState<any[]>([])
   const [accessBusy, setAccessBusy] = useState<string | null>(null)
+  const [administrativeAuthorization, setAdministrativeAuthorization] = useState(false)
   
   const usersQuery = useMemoFirebase(() => collection(firestore, "users"), [firestore])
   const { data: team = [], isLoading } = useCollection(usersQuery)
@@ -110,6 +111,7 @@ export default function EquipePage() {
   const refreshAccessRequests = async () => {
     const payload = await accessApi().catch(() => ({ requests: [] }))
     setAccessRequests(payload.requests || [])
+    setAdministrativeAuthorization(payload.administrativeAuthorization === true)
   }
 
   useEffect(() => { if (auth.currentUser) void refreshAccessRequests() }, [auth.currentUser])
@@ -125,20 +127,11 @@ export default function EquipePage() {
       return
     }
 
-    const userId = Math.random().toString(36).substr(2, 9)
-    const userRef = doc(firestore, "users", userId)
-    
-    const userData = {
-      fullName: newMember.fullName,
-      profile: newMember.profile,
-      departmentIds: newMember.departmentIds,
-      status: newMember.status,
-      id: userId,
-      createdAt: new Date().toISOString()
-    }
     try {
-      await setDoc(userRef, userData, { merge: true })
-      await accessApi({ action: "CONFIGURE_EMAIL", operationalUserId: userId, loginEmail: newMember.loginEmail })
+      await accessApi({
+        action: "CREATE_USER", fullName: newMember.fullName, loginEmail: newMember.loginEmail,
+        profile: newMember.profile, departmentIds: newMember.departmentIds,
+      })
       setIsInviteOpen(false)
       setNewMember({ fullName: "", loginEmail: "", profile: "ASSISTENTE", departmentIds: [], status: "ATIVO" })
       toast({ title: "Colaborador cadastrado", description: "Gmail aguardando autenticação e confirmação administrativa." })
@@ -331,7 +324,7 @@ export default function EquipePage() {
                             <Edit2 className="h-3.5 w-3.5 text-[#2563EB]" /> Editar Regras
                           </DropdownMenuItem>
                           {accessRequests.some((item) => item.email === member.loginEmail) && !member.authUid && (
-                            <DropdownMenuItem className="gap-2 text-xs font-bold uppercase cursor-pointer" onClick={() => activateMember(member)} disabled={accessBusy === member.id}>
+                            <DropdownMenuItem className="gap-2 text-xs font-bold uppercase cursor-pointer" onClick={() => activateMember(member)} disabled={accessBusy === member.id || !administrativeAuthorization}>
                               <UserCheck className="h-3.5 w-3.5 text-emerald-600" /> Confirmar e ativar Gmail
                             </DropdownMenuItem>
                           )}
