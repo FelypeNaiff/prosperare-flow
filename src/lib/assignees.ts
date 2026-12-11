@@ -22,6 +22,7 @@ export type AssigneeOption = {
 };
 
 const RESERVED_REFERENCES = new Set(["", "GERAL", "NENHUM", "PADRAO"]);
+const HISTORICAL_OPERATIONAL_USER_IDS = new Set(["xbm3sap8h"]);
 
 export function normalizeAssigneeName(value: unknown) {
   return String(value || "").trim().replace(/\s+/g, " ").toLocaleUpperCase("pt-BR");
@@ -32,7 +33,7 @@ export function isAssignableUser(user: DirectoryUser) {
   const name = String(user?.fullName || user?.name || user?.email || "").trim();
   const status = String(user?.status || "ATIVO").toUpperCase();
   const profile = String(user?.profile || user?.role || "").toUpperCase();
-  return Boolean(id && name && status === "ATIVO" && profile !== "CLIENTE");
+  return Boolean(id && !HISTORICAL_OPERATIONAL_USER_IDS.has(id) && name && status === "ATIVO" && profile !== "CLIENTE");
 }
 
 function directoryUsers(users: DirectoryUser[] | null | undefined) {
@@ -64,25 +65,37 @@ export function buildAssignmentOptions(users: DirectoryUser[] | null | undefined
 }
 
 export function buildAssigneeFilterOptions(users: DirectoryUser[] | null | undefined, historicalReferences: unknown[]) {
+  const groups = buildAssigneeFilterGroups(users, historicalReferences);
+  return [...groups.active, ...groups.historical];
+}
+
+export function buildAssigneeFilterGroups(users: DirectoryUser[] | null | undefined, historicalReferences: unknown[]) {
   const byId = directoryUsers(users);
   const referenced = new Set((historicalReferences || []).map((value) => String(value || "").trim()).filter(Boolean));
-  const visibleUsers = Array.from(byId.values()).filter((user) => isAssignableUser(user) || referenced.has(String(user.id)));
+  const visibleUsers = Array.from(byId.values()).filter(isAssignableUser);
   const names = new Map<string, number>();
   visibleUsers.forEach((user) => names.set(normalizeAssigneeName(userName(user)), (names.get(normalizeAssigneeName(userName(user))) || 0) + 1));
-  const options = visibleUsers.map((user) => {
-    const option = userOption(user, names);
-    return option.active ? option : { ...option, label: `${option.label} — inativo` };
-  });
+  const active = visibleUsers.map((user) => userOption(user, names));
+  const historical: AssigneeOption[] = [];
   const legacyNames = new Map<string, string>();
   for (const reference of referenced) {
-    if (byId.has(reference) || RESERVED_REFERENCES.has(normalizeAssigneeName(reference))) continue;
+    if (active.some((option) => option.id === reference) || RESERVED_REFERENCES.has(normalizeAssigneeName(reference))) continue;
+    const historicalUser = byId.get(reference);
+    if (historicalUser) {
+      const name = userName(historicalUser);
+      historical.push({ id: reference, name, label: `${name} — histórico (${reference})`, active: false, legacy: true });
+      continue;
+    }
     const normalized = normalizeAssigneeName(reference);
     if (normalized && !legacyNames.has(normalized)) legacyNames.set(normalized, reference.trim());
   }
   for (const [normalized, original] of legacyNames) {
-    options.push({ id: `legacy:${normalized}`, name: original, label: `${original} — histórico sem UID`, active: false, legacy: true });
+    historical.push({ id: `legacy:${normalized}`, name: original, label: `${original} — histórico sem UID`, active: false, legacy: true });
   }
-  return options.sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
+  return {
+    active: active.sort((a, b) => a.label.localeCompare(b.label, "pt-BR")),
+    historical: historical.sort((a, b) => a.label.localeCompare(b.label, "pt-BR")),
+  };
 }
 
 export function matchesAssigneeReference(reference: unknown, optionId: string) {
