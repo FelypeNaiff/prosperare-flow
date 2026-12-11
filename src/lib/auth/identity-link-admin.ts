@@ -1,5 +1,5 @@
 import type { Auth } from "firebase-admin/auth";
-import { FieldValue, type Firestore } from "firebase-admin/firestore";
+import { FieldValue, Timestamp, type Firestore } from "firebase-admin/firestore";
 
 type IdentityLinkInput = {
   authUid: string;
@@ -43,6 +43,53 @@ function assertTrustedAdministrativeEnvironment(db: Firestore) {
   }
 }
 
+function approvalMaxTtlMs() {
+  const configured = Number(process.env.IDENTITY_LINK_APPROVAL_TTL_MINUTES || "15");
+  if (!Number.isFinite(configured) || configured <= 0 || configured > 60) {
+    throw new IdentityLinkAdminError("Janela de aprovação administrativa inválida.", "INVALID");
+  }
+  return configured * 60_000;
+}
+
+function timestampMillis(value: unknown) {
+  if (!value || typeof (value as { toMillis?: unknown }).toMillis !== "function") return null;
+  const millis = (value as { toMillis: () => number }).toMillis();
+  return Number.isFinite(millis) ? millis : null;
+}
+
+function assertUsableApproval(approvalData: FirebaseFirestore.DocumentData | undefined, expected: {
+  action: "CREATE_IDENTITY_LINK" | "ROLLBACK_IDENTITY_LINK";
+  authUid: string;
+  operationalUserId: string;
+  sourceOperationId?: string;
+}): asserts approvalData is FirebaseFirestore.DocumentData {
+  const createdAt = timestampMillis(approvalData?.createdAt);
+  const expiresAt = timestampMillis(approvalData?.expiresAt);
+  const now = Timestamp.now().toMillis();
+  const compatible = approvalData?.status === "APPROVED"
+    && approvalData?.action === expected.action
+    && approvalData?.authUid === expected.authUid
+    && approvalData?.operationalUserId === expected.operationalUserId
+    && (!expected.sourceOperationId || approvalData?.sourceOperationId === expected.sourceOperationId)
+    && Boolean(approvalData?.approvedByAuthUid)
+    && Boolean(approvalData?.approvedByOperationalUserId);
+  if (!compatible || createdAt === null || expiresAt === null) {
+    throw new IdentityLinkAdminError("Aprovação nominal ausente ou incompatível.", "UNAUTHORIZED");
+  }
+  if (createdAt > now || expiresAt <= now || expiresAt <= createdAt || expiresAt - createdAt > approvalMaxTtlMs()) {
+    throw new IdentityLinkAdminError("Aprovação administrativa vencida ou com validade inválida.", "UNAUTHORIZED");
+  }
+}
+
+function consumeApproval(transaction: FirebaseFirestore.Transaction, approvalRef: FirebaseFirestore.DocumentReference, operationId: string, executorAuthUid: string) {
+  transaction.update(approvalRef, {
+    status: "CONSUMED",
+    consumedAt: FieldValue.serverTimestamp(),
+    consumedByOperationId: operationId,
+    executorAuthUid,
+  });
+}
+
 async function authenticateExecutor(auth: Pick<Auth, "verifyIdToken">, executorIdToken: string) {
   const token = required(executorIdToken, "Token do executor");
   const decoded = await auth.verifyIdToken(token, true).catch(() => null);
@@ -69,15 +116,17 @@ export async function activateIdentityLink(db: Firestore, auth: Pick<Auth, "getU
     const userRef = db.collection("users").doc(operationalUserId);
     const linkRef = db.collection("authIdentityLinks").doc(authUid);
     const executorRef = db.collection("users").doc(executor.operationalUserId);
+    const executorLinkRef = db.collection("authIdentityLinks").doc(executor.authUid);
     const approvalRef = db.collection("identityLinkApprovals").doc(approvalId);
     const auditRef = db.collection("identityLinkAuditLogs").doc(operationId);
     const usersByAuthUid = db.collection("users").where("authUid", "==", authUid);
     const linksByOperationalId = db.collection("authIdentityLinks").where("operationalUserId", "==", operationalUserId);
 
-    const [user, link, executorUser, approval, existingAudit, matchingUsers, matchingLinks] = await Promise.all([
+    const [user, link, executorUser, executorLink, approval, existingAudit, matchingUsers, matchingLinks] = await Promise.all([
       transaction.get(userRef),
       transaction.get(linkRef),
       transaction.get(executorRef),
+      transaction.get(executorLinkRef),
       transaction.get(approvalRef),
       transaction.get(auditRef),
       transaction.get(usersByAuthUid),
@@ -93,19 +142,26 @@ export async function activateIdentityLink(db: Firestore, auth: Pick<Auth, "getU
       || !["ADMINISTRADOR", "SÓCIO"].includes(String(executorData?.profile || executorData?.role || "").toUpperCase())) {
       throw new IdentityLinkAdminError("Executor operacional inválido.", "UNAUTHORIZED");
     }
-    const approvalData = approval.data();
-    if (!approval.exists || approvalData?.status !== "APPROVED" || approvalData?.action !== "CREATE_IDENTITY_LINK"
-      || approvalData?.authUid !== authUid || approvalData?.operationalUserId !== operationalUserId
-      || !approvalData?.approvedByAuthUid || !approvalData?.approvedByOperationalUserId) {
-      throw new IdentityLinkAdminError("Aprovação nominal ausente ou incompatível com o vínculo.", "UNAUTHORIZED");
+    const executorUserAuthUid = String(executorData?.authUid || "").trim();
+    const executorLinkOperationalId = String(executorLink.data()?.operationalUserId || "").trim();
+    const executorHasNoLink = !executorUserAuthUid && !executorLinkOperationalId;
+    const executorHasReciprocalLink = executorUserAuthUid === executor.authUid
+      && executorLinkOperationalId === executor.operationalUserId;
+    if (!executorHasNoLink && !executorHasReciprocalLink) {
+      throw new IdentityLinkAdminError("Vínculo do executor administrativo inconsistente.", "UNAUTHORIZED");
     }
+    const approvalData = approval.data();
 
     const currentLink = String(link.data()?.operationalUserId || "").trim();
     const currentAuthUid = String(user.data()?.authUid || "").trim();
     const exactPair = currentLink === operationalUserId && currentAuthUid === authUid;
-    if (exactPair) {
+    if (exactPair && approvalData?.status === "CONSUMED"
+      && approvalData?.consumedByOperationId === operationId
+      && approvalData?.executorAuthUid === executor.authUid) {
       return { status: "ALREADY_LINKED", authUid, operationalUserId, operationId };
     }
+    if (!approval.exists) throw new IdentityLinkAdminError("Aprovação nominal ausente.", "UNAUTHORIZED");
+    assertUsableApproval(approvalData, { action: "CREATE_IDENTITY_LINK", authUid, operationalUserId });
     if (existingAudit.exists) throw new IdentityLinkAdminError("ID de operação já utilizado.", "CONFLICT");
     if (link.exists && currentLink !== operationalUserId) {
       throw new IdentityLinkAdminError("Auth UID já vinculado a outro cadastro operacional.", "CONFLICT");
@@ -122,6 +178,7 @@ export async function activateIdentityLink(db: Firestore, auth: Pick<Auth, "getU
 
     transaction.set(linkRef, { operationalUserId });
     transaction.update(userRef, { authUid });
+    consumeApproval(transaction, approvalRef, operationId, executor.authUid);
     transaction.create(auditRef, {
       type: "IDENTITY_LINK_CREATED",
       authUid,
@@ -156,18 +213,18 @@ export async function rollbackIdentityLink(db: Firestore, auth: Pick<Auth, "veri
     const auditRef = db.collection("identityLinkAuditLogs").doc(operationId);
     const rollbackAuditRef = db.collection("identityLinkAuditLogs").doc(rollbackOperationId);
     const executorRef = db.collection("users").doc(executor.operationalUserId);
+    const executorLinkRef = db.collection("authIdentityLinks").doc(executor.authUid);
     const approvalRef = db.collection("identityLinkApprovals").doc(approvalId);
-    const [audit, rollbackAudit, executorUser, approval] = await Promise.all([
+    const [audit, rollbackAudit, executorUser, executorLink, approval] = await Promise.all([
       transaction.get(auditRef),
       transaction.get(rollbackAuditRef),
       transaction.get(executorRef),
+      transaction.get(executorLinkRef),
       transaction.get(approvalRef),
     ]);
     if (!audit.exists || audit.data()?.type !== "IDENTITY_LINK_CREATED") {
       throw new IdentityLinkAdminError("Operação original não encontrada.", "NOT_FOUND");
     }
-    if (rollbackAudit.exists) throw new IdentityLinkAdminError("ID de rollback já utilizado.", "CONFLICT");
-
     const authUid = required(String(audit.data()?.authUid || ""), "Auth UID auditado");
     const operationalUserId = required(String(audit.data()?.operationalUserId || ""), "ID operacional auditado");
     const executorData = executorUser.data();
@@ -175,13 +232,24 @@ export async function rollbackIdentityLink(db: Firestore, auth: Pick<Auth, "veri
       || !["ADMINISTRADOR", "SÓCIO"].includes(String(executorData?.profile || executorData?.role || "").toUpperCase())) {
       throw new IdentityLinkAdminError("Executor operacional inválido.", "UNAUTHORIZED");
     }
-    const approvalData = approval.data();
-    if (!approval.exists || approvalData?.status !== "APPROVED" || approvalData?.action !== "ROLLBACK_IDENTITY_LINK"
-      || approvalData?.authUid !== authUid || approvalData?.operationalUserId !== operationalUserId
-      || approvalData?.sourceOperationId !== operationId
-      || !approvalData?.approvedByAuthUid || !approvalData?.approvedByOperationalUserId) {
-      throw new IdentityLinkAdminError("Aprovação nominal de rollback ausente ou incompatível.", "UNAUTHORIZED");
+    const executorUserAuthUid = String(executorData?.authUid || "").trim();
+    const executorLinkOperationalId = String(executorLink.data()?.operationalUserId || "").trim();
+    const executorHasNoLink = !executorUserAuthUid && !executorLinkOperationalId;
+    const executorHasReciprocalLink = executorUserAuthUid === executor.authUid
+      && executorLinkOperationalId === executor.operationalUserId;
+    if (!executorHasNoLink && !executorHasReciprocalLink) {
+      throw new IdentityLinkAdminError("Vínculo do executor administrativo inconsistente.", "UNAUTHORIZED");
     }
+    const approvalData = approval.data();
+    if (approvalData?.status === "CONSUMED"
+      && approvalData?.consumedByOperationId === rollbackOperationId
+      && approvalData?.executorAuthUid === executor.authUid
+      && rollbackAudit.exists) {
+      return { status: "ROLLED_BACK", authUid, operationalUserId, operationId: rollbackOperationId };
+    }
+    if (rollbackAudit.exists) throw new IdentityLinkAdminError("ID de rollback já utilizado.", "CONFLICT");
+    if (!approval.exists) throw new IdentityLinkAdminError("Aprovação nominal de rollback ausente.", "UNAUTHORIZED");
+    assertUsableApproval(approvalData, { action: "ROLLBACK_IDENTITY_LINK", authUid, operationalUserId, sourceOperationId: operationId });
     const linkRef = db.collection("authIdentityLinks").doc(authUid);
     const userRef = db.collection("users").doc(operationalUserId);
     const [link, user] = await Promise.all([transaction.get(linkRef), transaction.get(userRef)]);
@@ -194,6 +262,7 @@ export async function rollbackIdentityLink(db: Firestore, auth: Pick<Auth, "veri
     if (previousLink) transaction.set(linkRef, { operationalUserId: previousLink });
     else transaction.delete(linkRef);
     transaction.update(userRef, { authUid: previousAuthUid || FieldValue.delete() });
+    consumeApproval(transaction, approvalRef, rollbackOperationId, executor.authUid);
     transaction.create(rollbackAuditRef, {
       type: "IDENTITY_LINK_ROLLED_BACK",
       sourceOperationId: operationId,

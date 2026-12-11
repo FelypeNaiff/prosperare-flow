@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
+import { FieldValue, Timestamp } from "firebase-admin/firestore";
 
 process.env.FIREBASE_USE_EMULATORS = "true";
 process.env.FIREBASE_PROJECT_ID = "demo-prosperare-flow-identity";
@@ -14,11 +15,18 @@ let activateIdentityLink: any;
 let rollbackIdentityLink: any;
 let IdentityLinkAdminError: any;
 let adminExecutorToken: string;
+let felypeBootstrapToken: string;
 
+const felypeId = "ZmkUQH6UULeieOeQqrmpJARK76B2";
 const thalyssonCanonicalId = "IQd0FcRXSWUZdftKUl9ElQDrYwK2";
 const thalyssonHistoricalId = "xbm3sap8h";
-const authUids = ["auth-admin", "auth-a", "auth-b", "auth-inactive", "auth-unlinked", "auth-client", "auth-conflict", thalyssonCanonicalId];
-const operationalIds = ["operational-admin", "employee-a", "employee-b", "inactive-user", "client-user", "conflict-a", "conflict-b", thalyssonCanonicalId, thalyssonHistoricalId];
+const authUids = ["auth-admin", "auth-a", "auth-b", "auth-inactive", "auth-unlinked", "auth-client", "auth-conflict", felypeId, thalyssonCanonicalId];
+const operationalIds = ["operational-admin", "employee-a", "employee-b", "inactive-user", "client-user", "conflict-a", "conflict-b", felypeId, thalyssonCanonicalId, thalyssonHistoricalId];
+
+function approvalWindow(minutes = 15) {
+  const now = Date.now();
+  return { createdAt: Timestamp.fromMillis(now - 1_000), expiresAt: Timestamp.fromMillis(now + minutes * 60_000 - 1_000) };
+}
 
 before(async () => {
   ({ adminAuth, adminDb } = await import("../src/lib/fiscal/firebase-admin"));
@@ -28,6 +36,7 @@ before(async () => {
   ({ activateIdentityLink, rollbackIdentityLink, IdentityLinkAdminError } = await import("../src/lib/auth/identity-link-admin"));
   for (const uid of authUids) await adminAuth.createUser({ uid, email: `${uid}@example.test`, password: "Test-only-123!" });
   await adminAuth.setCustomUserClaims("auth-admin", { identityLinkAdmin: true, operationalUserId: "operational-admin" });
+  await adminAuth.setCustomUserClaims(felypeId, { identityLinkAdmin: true, operationalUserId: felypeId, preservedClaim: "kept" });
   await Promise.all([
     adminDb.collection("users").doc("operational-admin").set({ authUid: "auth-admin", status: "ATIVO", profile: "ADMINISTRADOR", pin: "1234" }),
     adminDb.collection("users").doc("employee-a").set({ authUid: "auth-a", status: "ATIVO", profile: "ASSISTENTE", fullName: "MESMO NOME" }),
@@ -36,6 +45,7 @@ before(async () => {
     adminDb.collection("users").doc("client-user").set({ authUid: "auth-client", status: "ATIVO", profile: "CLIENTE", allowedCnpjs: ["00000000000100"] }),
     adminDb.collection("users").doc("conflict-a").set({ authUid: "auth-conflict", status: "ATIVO", profile: "ASSISTENTE" }),
     adminDb.collection("users").doc("conflict-b").set({ authUid: "auth-other", status: "ATIVO", profile: "ASSISTENTE" }),
+    adminDb.collection("users").doc(felypeId).set({ status: "ATIVO", profile: "ADMINISTRADOR", fullName: "FELYPE NAIFF" }),
     adminDb.collection("users").doc(thalyssonCanonicalId).set({ authUid: thalyssonCanonicalId, status: "ATIVO", profile: "ADMINISTRADOR", fullName: "THALYSSON LUIZ" }),
     adminDb.collection("users").doc(thalyssonHistoricalId).set({ status: "ATIVO", profile: "ADMINISTRADOR", fullName: "THALYSSON LUIZ", historicalMarker: true }),
     adminDb.collection("authIdentityLinks").doc("auth-admin").set({ operationalUserId: "operational-admin" }),
@@ -54,6 +64,13 @@ before(async () => {
   });
   adminExecutorToken = String((await response.json()).idToken || "");
   assert.ok(adminExecutorToken);
+  const felypeResponse = await fetch(`http://${authEmulatorHost}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: `${felypeId}@example.test`, password: "Test-only-123!", returnSecureToken: true }),
+  });
+  felypeBootstrapToken = String((await felypeResponse.json()).idToken || "");
+  assert.ok(felypeBootstrapToken);
 });
 
 after(async () => {
@@ -114,44 +131,47 @@ test("rota fiscal server-side usa a mesma identidade vinculada e não expõe PIN
   assert.match(response.headers.get("cache-control") || "", /private, no-store/);
 });
 
-test("ativação administrativa cria os dois lados, é idempotente e auditável", async () => {
-  await adminAuth.createUser({ uid: "auth-new", email: "auth-new@example.test", password: "Test-only-123!" });
-  await adminDb.collection("users").doc("employee-new").set({ status: "ATIVO", profile: "ASSISTENTE" });
-  await adminDb.collection("identityLinkApprovals").doc("approval-new").set({
+test("bootstrap fictício de FELYPE cria os dois lados, consome aprovação e é idempotente", async () => {
+  await adminDb.collection("identityLinkApprovals").doc("approval-felype").set({
+    ...approvalWindow(),
     status: "APPROVED",
     action: "CREATE_IDENTITY_LINK",
-    authUid: "auth-new",
-    operationalUserId: "employee-new",
-    approvedByAuthUid: "owner-auth",
-    approvedByOperationalUserId: "owner-operational",
-    approvalReference: "owner-approval-test",
+    authUid: felypeId,
+    operationalUserId: felypeId,
+    approvedByAuthUid: felypeId,
+    approvedByOperationalUserId: felypeId,
+    approvalReference: "owner-approval-felype-emulator",
   });
   const input = {
-    authUid: "auth-new",
-    operationalUserId: "employee-new",
-    executorIdToken: adminExecutorToken,
-    approvalId: "approval-new",
-    operationId: "link-new-001",
+    authUid: felypeId,
+    operationalUserId: felypeId,
+    executorIdToken: felypeBootstrapToken,
+    approvalId: "approval-felype",
+    operationId: "link-felype-001",
   };
   const created = await activateIdentityLink(adminDb, adminAuth, input);
-  const repeated = await activateIdentityLink(adminDb, adminAuth, { ...input, operationId: "link-new-repeat" });
+  const repeated = await activateIdentityLink(adminDb, adminAuth, input);
   assert.equal(created.status, "CREATED");
   assert.equal(repeated.status, "ALREADY_LINKED");
-  assert.equal((await adminDb.collection("authIdentityLinks").doc("auth-new").get()).data()?.operationalUserId, "employee-new");
-  assert.equal((await adminDb.collection("users").doc("employee-new").get()).data()?.authUid, "auth-new");
-  assert.equal((await adminDb.collection("identityLinkAuditLogs").doc("link-new-001").get()).exists, true);
-  assert.equal((await adminDb.collection("identityLinkAuditLogs").doc("link-new-repeat").get()).exists, false);
-  await adminDb.collection("identityLinkAuditLogs").doc("link-new-001").delete();
-  await adminDb.collection("identityLinkApprovals").doc("approval-new").delete();
-  await adminDb.collection("authIdentityLinks").doc("auth-new").delete();
-  await adminDb.collection("users").doc("employee-new").delete();
-  await adminAuth.deleteUser("auth-new");
+  assert.equal((await adminDb.collection("authIdentityLinks").doc(felypeId).get()).data()?.operationalUserId, felypeId);
+  assert.equal((await adminDb.collection("users").doc(felypeId).get()).data()?.authUid, felypeId);
+  assert.equal((await adminDb.collection("identityLinkAuditLogs").doc("link-felype-001").get()).exists, true);
+  const approval = (await adminDb.collection("identityLinkApprovals").doc("approval-felype").get()).data();
+  assert.equal(approval?.status, "CONSUMED");
+  assert.equal(approval?.consumedByOperationId, "link-felype-001");
+  assert.equal(approval?.executorAuthUid, felypeId);
+  await assert.rejects(() => activateIdentityLink(adminDb, adminAuth, { ...input, operationId: "link-felype-reuse" }), IdentityLinkAdminError);
+  await adminDb.collection("identityLinkAuditLogs").doc("link-felype-001").delete();
+  await adminDb.collection("identityLinkApprovals").doc("approval-felype").delete();
+  await adminDb.collection("authIdentityLinks").doc(felypeId).delete();
+  await adminDb.collection("users").doc(felypeId).update({ authUid: FieldValue.delete() });
 });
 
 test("ativação bloqueia conflitos nos dois sentidos sem escrita parcial", async () => {
   await adminAuth.createUser({ uid: "auth-conflicting", email: "auth-conflicting@example.test", password: "Test-only-123!" });
   await adminDb.collection("users").doc("employee-conflicting").set({ authUid: "another-auth", status: "ATIVO", profile: "ASSISTENTE" });
   await adminDb.collection("identityLinkApprovals").doc("approval-conflict").set({
+    ...approvalWindow(),
     status: "APPROVED",
     action: "CREATE_IDENTITY_LINK",
     authUid: "auth-conflicting",
@@ -177,6 +197,7 @@ test("rollback restaura o estado anterior e bloqueia recuperação sobre estado 
   await adminAuth.createUser({ uid: "auth-rollback", email: "auth-rollback@example.test", password: "Test-only-123!" });
   await adminDb.collection("users").doc("employee-rollback").set({ status: "ATIVO", profile: "ASSISTENTE" });
   await adminDb.collection("identityLinkApprovals").doc("approval-rollback-create").set({
+    ...approvalWindow(),
     status: "APPROVED",
     action: "CREATE_IDENTITY_LINK",
     authUid: "auth-rollback",
@@ -192,6 +213,7 @@ test("rollback restaura o estado anterior e bloqueia recuperação sobre estado 
     operationId: "link-rollback-001",
   });
   await adminDb.collection("identityLinkApprovals").doc("approval-rollback").set({
+    ...approvalWindow(),
     status: "APPROVED",
     action: "ROLLBACK_IDENTITY_LINK",
     authUid: "auth-rollback",
@@ -221,10 +243,7 @@ test("rollback restaura o estado anterior e bloqueia recuperação sobre estado 
   assert.equal(rolledBack.status, "ROLLED_BACK");
   assert.equal((await adminDb.collection("authIdentityLinks").doc("auth-rollback").get()).exists, false);
   assert.equal((await adminDb.collection("users").doc("employee-rollback").get()).data()?.authUid, undefined);
-  await assert.rejects(
-    () => rollbackIdentityLink(adminDb, adminAuth, { ...rollbackInput, rollbackOperationId: "rollback-002" }),
-    (error: any) => error instanceof IdentityLinkAdminError && error.code === "CONFLICT",
-  );
+  assert.equal((await rollbackIdentityLink(adminDb, adminAuth, rollbackInput)).status, "ROLLED_BACK");
   await adminDb.collection("identityLinkAuditLogs").doc("link-rollback-001").delete();
   await adminDb.collection("identityLinkAuditLogs").doc("rollback-001").delete();
   await adminDb.collection("identityLinkApprovals").doc("approval-rollback-create").delete();
@@ -244,6 +263,7 @@ test("usuário comum não executa vínculo mesmo com aprovação compatível", a
   await adminAuth.createUser({ uid: "auth-denied", email: "auth-denied@example.test", password: "Test-only-123!" });
   await adminDb.collection("users").doc("employee-denied").set({ status: "ATIVO", profile: "ASSISTENTE" });
   await adminDb.collection("identityLinkApprovals").doc("approval-denied").set({
+    ...approvalWindow(),
     status: "APPROVED",
     action: "CREATE_IDENTITY_LINK",
     authUid: "auth-denied",
@@ -262,6 +282,95 @@ test("usuário comum não executa vínculo mesmo com aprovação compatível", a
   await adminDb.collection("identityLinkApprovals").doc("approval-denied").delete();
   await adminDb.collection("users").doc("employee-denied").delete();
   await adminAuth.deleteUser("auth-denied");
+});
+
+test("aprovação vencida ou revogada é recusada sem escrita", async () => {
+  await adminAuth.createUser({ uid: "auth-expired", email: "auth-expired@example.test", password: "Test-only-123!" });
+  await adminDb.collection("users").doc("employee-expired").set({ status: "ATIVO", profile: "ASSISTENTE" });
+  for (const [approvalId, status] of [["approval-expired", "APPROVED"], ["approval-revoked", "REVOKED"]] as const) {
+    const now = Date.now();
+    await adminDb.collection("identityLinkApprovals").doc(approvalId).set({
+      status,
+      action: "CREATE_IDENTITY_LINK",
+      authUid: "auth-expired",
+      operationalUserId: "employee-expired",
+      approvedByAuthUid: "owner-auth",
+      approvedByOperationalUserId: "owner-operational",
+      createdAt: Timestamp.fromMillis(now - 20 * 60_000),
+      expiresAt: Timestamp.fromMillis(now - 5 * 60_000),
+    });
+    await assert.rejects(() => activateIdentityLink(adminDb, adminAuth, {
+      authUid: "auth-expired",
+      operationalUserId: "employee-expired",
+      executorIdToken: adminExecutorToken,
+      approvalId,
+      operationId: `link-${approvalId}`,
+    }), (error: any) => error instanceof IdentityLinkAdminError && error.code === "UNAUTHORIZED");
+    await adminDb.collection("identityLinkApprovals").doc(approvalId).delete();
+  }
+  assert.equal((await adminDb.collection("authIdentityLinks").doc("auth-expired").get()).exists, false);
+  assert.equal((await adminDb.collection("users").doc("employee-expired").get()).data()?.authUid, undefined);
+  await adminDb.collection("users").doc("employee-expired").delete();
+  await adminAuth.deleteUser("auth-expired");
+});
+
+test("duas ativações concorrentes consomem a aprovação uma única vez", async () => {
+  await adminAuth.createUser({ uid: "auth-concurrent", email: "auth-concurrent@example.test", password: "Test-only-123!" });
+  await adminDb.collection("users").doc("employee-concurrent").set({ status: "ATIVO", profile: "ASSISTENTE" });
+  await adminDb.collection("identityLinkApprovals").doc("approval-concurrent").set({
+    ...approvalWindow(),
+    status: "APPROVED",
+    action: "CREATE_IDENTITY_LINK",
+    authUid: "auth-concurrent",
+    operationalUserId: "employee-concurrent",
+    approvedByAuthUid: "owner-auth",
+    approvedByOperationalUserId: "owner-operational",
+  });
+  const base = {
+    authUid: "auth-concurrent",
+    operationalUserId: "employee-concurrent",
+    executorIdToken: adminExecutorToken,
+    approvalId: "approval-concurrent",
+  };
+  const results = await Promise.allSettled([
+    activateIdentityLink(adminDb, adminAuth, { ...base, operationId: "link-concurrent-a" }),
+    activateIdentityLink(adminDb, adminAuth, { ...base, operationId: "link-concurrent-b" }),
+  ]);
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal(results.filter((result) => result.status === "rejected").length, 1);
+  const approval = (await adminDb.collection("identityLinkApprovals").doc("approval-concurrent").get()).data();
+  assert.equal(approval?.status, "CONSUMED");
+  assert.ok(["link-concurrent-a", "link-concurrent-b"].includes(approval?.consumedByOperationId));
+  await adminDb.collection("identityLinkAuditLogs").doc(approval?.consumedByOperationId).delete();
+  await adminDb.collection("identityLinkApprovals").doc("approval-concurrent").delete();
+  await adminDb.collection("authIdentityLinks").doc("auth-concurrent").delete();
+  await adminDb.collection("users").doc("employee-concurrent").delete();
+  await adminAuth.deleteUser("auth-concurrent");
+});
+
+test("bootstrap preserva claims anteriores e a revogação remove o privilégio temporário", async () => {
+  const beforeClaims = (await adminAuth.getUser(felypeId)).customClaims || {};
+  assert.equal(beforeClaims.preservedClaim, "kept");
+  assert.equal(beforeClaims.identityLinkAdmin, true);
+  const restoredClaims = { ...beforeClaims };
+  delete restoredClaims.identityLinkAdmin;
+  delete restoredClaims.operationalUserId;
+  await adminAuth.setCustomUserClaims(felypeId, restoredClaims);
+  const authEmulatorHost = process.env.FIREBASE_AUTH_EMULATOR_HOST || "127.0.0.1:9099";
+  const response = await fetch(`http://${authEmulatorHost}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: `${felypeId}@example.test`, password: "Test-only-123!", returnSecureToken: true }),
+  });
+  const tokenAfterRevocation = String((await response.json()).idToken || "");
+  await assert.rejects(() => activateIdentityLink(adminDb, adminAuth, {
+    authUid: felypeId,
+    operationalUserId: felypeId,
+    executorIdToken: tokenAfterRevocation,
+    approvalId: "not-used",
+    operationId: "not-used",
+  }), (error: any) => error instanceof IdentityLinkAdminError && error.code === "UNAUTHORIZED");
+  assert.deepEqual((await adminAuth.getUser(felypeId)).customClaims, { preservedClaim: "kept" });
 });
 
 test("procedimento recusa ambiente administrativo não habilitado", async () => {

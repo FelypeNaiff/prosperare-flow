@@ -116,6 +116,14 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /identityLinkApprovals/{approvalId} {
+      allow read, write: if false;
+    }
+
+    match /identityLinkAuditLogs/{auditId} {
+      allow read, write: if false;
+    }
+
     match /accessProfiles/{profileId} {
       allow read: if activeStaff();
       allow create, update, delete: if administrator();
