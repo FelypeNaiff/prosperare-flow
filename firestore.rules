@@ -77,14 +77,25 @@ service cloud.firestore {
       );
     }
 
+    function processUnassigned(data) {
+      return !('responsavelId' in data)
+        || data.responsavelId == ''
+        || data.responsavelId == 'Geral'
+        || data.responsavelId == 'Nenhum';
+    }
+
+    function validProcessAssignee(data) {
+      return processUnassigned(data) || validActiveStaff(data.responsavelId);
+    }
+
     function processVisible(data) {
-      let currentUserId = operationalUserId();
-      return administrator() || (
-        activeStaff() && (
-          data.responsavelId == currentUserId
-          || data.auxiliarId == currentUserId
-          || data.responsavelId == 'Geral'
-        )
+      return activeStaff();
+    }
+
+    function processEditableByStaff(data) {
+      return activeStaff() && (
+        processUnassigned(data)
+        || data.responsavelId == operationalUserId()
       );
     }
 
@@ -155,17 +166,28 @@ service cloud.firestore {
       allow create: if activeStaff()
         && request.resource.data.clienteId is string
         && exists(/databases/$(database)/documents/clients/$(request.resource.data.clienteId))
-        && request.resource.data.responsavelId is string
-        && validActiveStaff(request.resource.data.responsavelId);
-      allow update: if processVisible(resource.data)
+        && validProcessAssignee(request.resource.data)
+        && (
+          !('auxiliarId' in request.resource.data)
+          || request.resource.data.auxiliarId == 'Nenhum'
+          || validActiveStaff(request.resource.data.auxiliarId)
+        )
+        && (administrator()
+          || (
+            (processUnassigned(request.resource.data) || request.resource.data.responsavelId == operationalUserId())
+            && (!('auxiliarId' in request.resource.data)
+              || request.resource.data.auxiliarId == 'Nenhum'
+              || request.resource.data.auxiliarId == operationalUserId())
+          ));
+      allow update: if (administrator() || processEditableByStaff(resource.data))
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
           'id', 'clienteId', 'clientId', 'createdAt', 'criadoEm', 'origemCriacao',
           'duplicateKey', 'modeloId', 'groupId'
         ])
-        && validActiveStaff(request.resource.data.responsavelId)
+        && validProcessAssignee(request.resource.data)
         && (
-          request.resource.data.responsavelId == resource.data.responsavelId
-          || operationalManager()
+          request.resource.data.get('responsavelId', '') == resource.data.get('responsavelId', '')
+          || administrator()
         )
         && (
           !('auxiliarId' in request.resource.data)
@@ -173,8 +195,8 @@ service cloud.firestore {
           || validActiveStaff(request.resource.data.auxiliarId)
         )
         && (
-          request.resource.data.auxiliarId == resource.data.auxiliarId
-          || operationalManager()
+          request.resource.data.get('auxiliarId', 'Nenhum') == resource.data.get('auxiliarId', 'Nenhum')
+          || administrator()
         );
       allow delete: if administrator();
     }

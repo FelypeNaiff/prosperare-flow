@@ -112,13 +112,5 @@ export function resolveAssigneeName(reference: unknown, users: DirectoryUser[] |
 
 export function canUserAccessProcess(process: ProcessAccessRecord, user: DirectoryUser | null | undefined) {
   if (!user) return false;
-
-  const profile = String(user.profile || user.role || "").trim().toUpperCase();
-  if (profile === "ADMINISTRADOR" || profile === "SÓCIO") return true;
-  if (!isAssignableUser(user)) return false;
-
-  const userId = String(user.id || "").trim();
-  return process.responsavelId === "Geral"
-    || String(process.responsavelId || "").trim() === userId
-    || String(process.auxiliarId || "").trim() === userId;
+  return isAssignableUser(user);
 }

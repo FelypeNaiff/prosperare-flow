@@ -57,16 +57,16 @@ test("Processos e Demandas produzem opções idênticas a partir de users", () =
   assert.deepEqual(processOptions, demandOptions);
 });
 
-test("autorização por UID não concede acesso entre usuários homônimos", () => {
+test("visualização de processos é compartilhada entre usuários ativos", () => {
   assert.equal(canUserAccessProcess({ responsavelId: "u1" }, users[0]), true);
-  assert.equal(canUserAccessProcess({ responsavelId: "u1" }, users[1]), false);
-  assert.equal(canUserAccessProcess({ auxiliarId: "u2" }, users[0]), false);
+  assert.equal(canUserAccessProcess({ responsavelId: "u1" }, users[1]), true);
+  assert.equal(canUserAccessProcess({ auxiliarId: "u2" }, users[0]), true);
 });
 
-test("nome legado não autoriza automaticamente nenhum usuário homônimo", () => {
+test("nome legado permanece visível sem ser resolvido como identidade", () => {
   const legacyProcess = { responsavelId: "CHARLES PEREIRA" };
-  assert.equal(canUserAccessProcess(legacyProcess, users[0]), false);
-  assert.equal(canUserAccessProcess(legacyProcess, users[1]), false);
+  assert.equal(canUserAccessProcess(legacyProcess, users[0]), true);
+  assert.equal(canUserAccessProcess(legacyProcess, users[1]), true);
   assert.equal(canUserAccessProcess(legacyProcess, { ...users[0], profile: "ADMINISTRADOR" }), true);
 });
 

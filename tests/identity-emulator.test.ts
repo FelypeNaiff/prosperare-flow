@@ -21,6 +21,7 @@ let sessionPost: any;
 let authenticateOperationalSession: any;
 let canAccessTeamManagement: any;
 let operationalDirectoryGet: any;
+let claimProcessPost: any;
 let adminExecutorToken: string;
 let felypeBootstrapToken: string;
 
@@ -46,6 +47,7 @@ before(async () => {
   ({ POST: accessRequestPost } = await import("../src/app/api/auth/access-request/route"));
   ({ POST: sessionPost } = await import("../src/app/api/auth/session/route"));
   ({ GET: operationalDirectoryGet } = await import("../src/app/api/auth/operational-directory/route"));
+  ({ POST: claimProcessPost } = await import("../src/app/api/processes/[processId]/claim/route"));
   for (const uid of authUids) await adminAuth.createUser({ uid, email: `${uid}@example.test`, password: "Test-only-123!" });
   await adminAuth.setCustomUserClaims("auth-admin", { identityLinkAdmin: true, operationalUserId: "operational-admin" });
   await adminAuth.setCustomUserClaims(felypeId, { identityLinkAdmin: true, operationalUserId: felypeId, preservedClaim: "kept" });
@@ -155,6 +157,32 @@ test("sessão server-side bloqueia ASSISTENTE e permite ADMINISTRADOR em Gestão
   const directoryPayload = await directoryResponse.json();
   assert.ok(directoryPayload.users.length > 0);
   assert.equal(directoryPayload.users.some((item: any) => item.authUid || item.loginEmail || item.pin), false);
+});
+
+test("assunção server-side é atômica, auditada e identifica o executor real", async () => {
+  const authEmulatorHost = process.env.FIREBASE_AUTH_EMULATOR_HOST || "127.0.0.1:9099";
+  async function tokenFor(email: string) {
+    const response = await fetch(`http://${authEmulatorHost}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password: "Test-only-123!", returnSecureToken: true }),
+    });
+    return String((await response.json()).idToken || "");
+  }
+  await adminDb.collection("processes").doc("claim-race").set({ responsavelId: "Geral", clienteId: "company-test" });
+  const [tokenA, tokenB] = await Promise.all([tokenFor("auth-a@example.test"), tokenFor("auth-b@example.test")]);
+  const requestFor = (token: string) => claimProcessPost(new Request("http://localhost/api/processes/claim-race/claim", {
+    method: "POST", headers: { Authorization: `Bearer ${token}` },
+  }), { params: Promise.resolve({ processId: "claim-race" }) });
+  const responses = await Promise.all([requestFor(tokenA), requestFor(tokenB)]);
+  assert.equal(responses.filter((response: Response) => response.status === 200).length, 1);
+  assert.equal(responses.filter((response: Response) => response.status === 409).length, 1);
+  const claimedProcess = (await adminDb.collection("processes").doc("claim-race").get()).data();
+  assert.ok(["employee-a", "employee-b"].includes(claimedProcess?.responsavelId));
+  const audits = await adminDb.collection("processAuditLogs").where("processId", "==", "claim-race").get();
+  assert.equal(audits.size, 1);
+  assert.equal(audits.docs[0].data().actorId, claimedProcess?.responsavelId);
+  await Promise.all(audits.docs.map((item: any) => item.ref.delete()));
+  await adminDb.collection("processes").doc("claim-race").delete();
 });
 
 test("primeiro login e login repetido sem vínculo não criam nem promovem users", async () => {

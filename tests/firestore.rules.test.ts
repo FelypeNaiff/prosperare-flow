@@ -59,6 +59,7 @@ beforeEach(async () => {
       setDoc(doc(db, "processes", "other"), { responsavelId: "staffB", auxiliarId: "Nenhum", clienteId: "company-b", prazo: "2026-12-02" }),
       setDoc(doc(db, "processes", "general"), { responsavelId: "Geral", auxiliarId: "Nenhum", clienteId: "company-a", prazo: "2026-12-03" }),
       setDoc(doc(db, "processes", "legacy"), { responsavelId: "NOME IGUAL", auxiliarId: "Nenhum", clienteId: "company-a", prazo: "2026-12-04" }),
+      setDoc(doc(db, "processes", "unassigned"), { clienteId: "company-a", prazo: "2026-12-05" }),
       setDoc(doc(db, "tasks", "public"), { restrita: false, criadorId: "staffA", responsibleId: "staffB", clientId: "company-a" }),
       setDoc(doc(db, "tasks", "private-a"), { restrita: true, criadorId: "staffA", responsibleId: "staffA", clientId: "company-a" }),
       setDoc(doc(db, "tasks", "private-b"), { restrita: true, criadorId: "staffB", responsibleId: "staffB", clientId: "company-b" }),
@@ -93,13 +94,15 @@ test("funcionário ativo acessa processo próprio e processo geral", async () =>
   await assertSucceeds(getDoc(doc(dbFor("staffA"), "processes", "general")));
 });
 
-test("funcionário não acessa processo de outro UID", async () => {
-  await assertFails(getDoc(doc(dbFor("staffA"), "processes", "other")));
+test("funcionário visualiza processo de outro UID", async () => {
+  await assertSucceeds(getDoc(doc(dbFor("staffA"), "processes", "other")));
 });
 
-test("homônimos e referência histórica por nome não concedem acesso", async () => {
-  await assertFails(getDoc(doc(dbFor("staffA"), "processes", "legacy")));
-  await assertFails(getDoc(doc(dbFor("staffB"), "processes", "legacy")));
+test("referência histórica por nome permanece visível sem conceder edição por homônimo", async () => {
+  await assertSucceeds(getDoc(doc(dbFor("staffA"), "processes", "legacy")));
+  await assertSucceeds(getDoc(doc(dbFor("staffB"), "processes", "legacy")));
+  await assertFails(updateDoc(doc(dbFor("staffA"), "processes", "legacy"), { situacao: "concluido" }));
+  await assertFails(updateDoc(doc(dbFor("staffB"), "processes", "legacy"), { situacao: "concluido" }));
 });
 
 test("usuário inativo não acessa nem processo geral", async () => {
@@ -164,10 +167,28 @@ test("cliente acessa somente demanda de portal da própria empresa", async () =>
 
 test("criação e reatribuição exigem UID de colaborador ativo", async () => {
   const db = dbFor("staffA");
-  await assertSucceeds(setDoc(doc(db, "processes", "new"), { clienteId: "company-a", responsavelId: "staffB", auxiliarId: "Nenhum" }));
+  await assertFails(setDoc(doc(db, "processes", "new-other"), { clienteId: "company-a", responsavelId: "staffB", auxiliarId: "Nenhum" }));
+  await assertSucceeds(setDoc(doc(db, "processes", "new-own"), { clienteId: "company-a", responsavelId: "staffA", auxiliarId: "Nenhum" }));
+  await assertSucceeds(setDoc(doc(db, "processes", "new-general"), { clienteId: "company-a", responsavelId: "Geral", auxiliarId: "Nenhum" }));
+  await assertFails(setDoc(doc(db, "processes", "new-other-aux"), { clienteId: "company-a", responsavelId: "staffA", auxiliarId: "staffB" }));
   await assertFails(setDoc(doc(db, "processes", "invalid"), { clienteId: "company-a", responsavelId: "inactive", auxiliarId: "Nenhum" }));
   await assertFails(updateDoc(doc(db, "processes", "own"), { responsavelId: "staffB" }));
-  await assertSucceeds(updateDoc(doc(dbFor("manager"), "processes", "general"), { responsavelId: "staffB" }));
+  await assertFails(updateDoc(doc(dbFor("manager"), "processes", "general"), { responsavelId: "staffB" }));
+  await assertSucceeds(updateDoc(doc(dbFor("admin"), "processes", "general"), { responsavelId: "staffB" }));
+});
+
+test("funcionário altera próprio, Geral e sem responsável, mas não processo alheio", async () => {
+  const db = dbFor("staffA");
+  await assertSucceeds(updateDoc(doc(db, "processes", "own"), { situacao: "em_progresso" }));
+  await assertSucceeds(updateDoc(doc(db, "processes", "general"), { situacao: "em_progresso" }));
+  await assertSucceeds(updateDoc(doc(db, "processes", "unassigned"), { situacao: "em_progresso" }));
+  await assertFails(updateDoc(doc(db, "processes", "other"), { situacao: "em_progresso" }));
+  await assertFails(deleteDoc(doc(db, "processes", "own")));
+});
+
+test("SDK cliente não assume processo diretamente nem atribui terceiro", async () => {
+  await assertFails(updateDoc(doc(dbFor("staffA"), "processes", "general"), { responsavelId: "staffA" }));
+  await assertFails(updateDoc(doc(dbFor("staffA"), "processes", "unassigned"), { responsavelId: "staffB" }));
 });
 
 test("funcionário sem autorização não exclui cliente", async () => {
@@ -203,7 +224,7 @@ test("logs de auditoria exigem identidade autenticada e são imutáveis", async 
     actorId: "staffA",
   }));
   await assertFails(updateDoc(doc(db, "processAuditLogs", "valid"), { actorId: "staffB" }));
-  await assertFails(getDoc(doc(db, "processAuditLogs", "other-log")));
+  await assertSucceeds(getDoc(doc(db, "processAuditLogs", "other-log")));
   await assertFails(getDoc(doc(db, "taskAuditLogs", "other-task-log")));
 });
 
@@ -300,7 +321,8 @@ test("board_configs é legível pela equipe e gravável somente por perfil de co
 });
 
 test("acesso direto pelo SDK continua sujeito às regras", async () => {
-  await assertFails(getDoc(doc(dbFor("staffA"), "processes", "other")));
+  await assertSucceeds(getDoc(doc(dbFor("staffA"), "processes", "other")));
+  await assertFails(updateDoc(doc(dbFor("staffA"), "processes", "other"), { situacao: "concluido" }));
 });
 
 test("coleções fiscais são bloqueadas para SDK cliente", async () => {

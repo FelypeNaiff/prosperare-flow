@@ -19,14 +19,7 @@ function identity(profile: AuthProfile) {
 export function visibleProcessesQuery(firestore: Firestore, profile: AuthProfile, ordered = false, constraints: any[] = []): Query<DocumentData> | null {
   const current = identity(profile);
   if (!current.active || !current.uid || current.role === "CLIENTE") return null;
-  if (current.administrator) {
-    return query(collection(firestore, "processes"), ...constraints, ...(ordered ? [orderBy("prazo", "asc")] : [])) as Query<DocumentData>;
-  }
-  return query(collection(firestore, "processes"), ...constraints, or(
-    where("responsavelId", "==", current.uid),
-    where("auxiliarId", "==", current.uid),
-    where("responsavelId", "==", "Geral"),
-  ) as any) as Query<DocumentData>;
+  return query(collection(firestore, "processes"), ...constraints, ...(ordered ? [orderBy("prazo", "asc")] : [])) as Query<DocumentData>;
 }
 
 export function visibleTasksQuery(firestore: Firestore, profile: AuthProfile, constraints: any[] = []): Query<DocumentData> | null {
