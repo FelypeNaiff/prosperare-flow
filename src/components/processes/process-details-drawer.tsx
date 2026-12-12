@@ -44,6 +44,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Input } from "@/components/ui/input"
 import { useFirestore, useCollection, useMemoFirebase, useUser } from "@/firebase"
 import { arrayUnion, collection, doc, writeBatch, type WriteBatch } from "firebase/firestore"
+import { useOperationalDirectory } from "@/hooks/use-operational-directory"
 import { cn } from "@/lib/utils"
 import { buildAssignmentOptions, resolveAssigneeName } from "@/lib/assignees"
 import { Label } from "@/components/ui/label"
@@ -70,8 +71,7 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
   const [mentionSearch, setMentionSearch] = useState("")
   const [mentionStart, setMentionStart] = useState(-1)
   
-  const usersQuery = useMemoFirebase(() => collection(firestore, "users"), [firestore])
-  const { data: team = [] } = useCollection(usersQuery)
+  const { data: team = [] } = useOperationalDirectory()
   const assignmentOptions = buildAssignmentOptions(team)
 
   useEffect(() => {
@@ -134,7 +134,7 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
       if (selectedUser?.id) {
         addNotification(
           batch,
-          selectedUser.id,
+          String(selectedUser.id),
           field === 'responsavelId' ? "Novo Processo Atribuído" : "Você é Auxiliar em um Processo",
           `Você foi definido como ${field === 'responsavelId' ? 'Responsável' : 'Auxiliar'} no processo "${localProcess.nomeProcesso}" para ${localProcess.client?.corporateName}.`,
           'assignment',

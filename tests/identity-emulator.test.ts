@@ -17,6 +17,10 @@ let IdentityLinkAdminError: any;
 let teamAccessPost: any;
 let teamAccessGet: any;
 let accessRequestPost: any;
+let sessionPost: any;
+let authenticateOperationalSession: any;
+let canAccessTeamManagement: any;
+let operationalDirectoryGet: any;
 let adminExecutorToken: string;
 let felypeBootstrapToken: string;
 
@@ -33,12 +37,15 @@ function approvalWindow(minutes = 15) {
 
 before(async () => {
   ({ adminAuth, adminDb } = await import("../src/lib/fiscal/firebase-admin"));
-  ({ AuthenticatedIdentityError, resolveIdentityForToken } = await import("../src/lib/auth/server-identity"));
+  ({ AuthenticatedIdentityError, resolveIdentityForToken, authenticateOperationalSession } = await import("../src/lib/auth/server-identity"));
+  ({ canAccessTeamManagement } = await import("../src/lib/auth/team-route-access"));
   ({ authenticateFiscalRequest } = await import("../src/lib/fiscal/access"));
   ({ GET: identityRouteGet } = await import("../src/app/api/auth/identity/route"));
   ({ activateIdentityLink, rollbackIdentityLink, IdentityLinkAdminError } = await import("../src/lib/auth/identity-link-admin"));
   ({ POST: teamAccessPost, GET: teamAccessGet } = await import("../src/app/api/auth/team-access/route"));
   ({ POST: accessRequestPost } = await import("../src/app/api/auth/access-request/route"));
+  ({ POST: sessionPost } = await import("../src/app/api/auth/session/route"));
+  ({ GET: operationalDirectoryGet } = await import("../src/app/api/auth/operational-directory/route"));
   for (const uid of authUids) await adminAuth.createUser({ uid, email: `${uid}@example.test`, password: "Test-only-123!" });
   await adminAuth.setCustomUserClaims("auth-admin", { identityLinkAdmin: true, operationalUserId: "operational-admin" });
   await adminAuth.setCustomUserClaims(felypeId, { identityLinkAdmin: true, operationalUserId: felypeId, preservedClaim: "kept" });
@@ -114,6 +121,40 @@ test("emulador bloqueia inativo, conta sem vínculo e ponteiro sem reciprocidade
   await assert.rejects(() => resolveIdentityForToken({ uid: "auth-inactive" } as never), AuthenticatedIdentityError);
   await assert.rejects(() => resolveIdentityForToken({ uid: "auth-unlinked" } as never), AuthenticatedIdentityError);
   await assert.rejects(() => resolveIdentityForToken({ uid: "auth-conflict" } as never), AuthenticatedIdentityError);
+});
+
+test("sessão server-side bloqueia ASSISTENTE e permite ADMINISTRADOR em Gestão de Equipes", async () => {
+  const authEmulatorHost = process.env.FIREBASE_AUTH_EMULATOR_HOST || "127.0.0.1:9099";
+  async function sessionFor(email: string) {
+    const signIn = await fetch(`http://${authEmulatorHost}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password: "Test-only-123!", returnSecureToken: true }),
+    });
+    const token = String((await signIn.json()).idToken || "");
+    const response = await sessionPost(new Request("http://localhost/api/auth/session", {
+      method: "POST", headers: { Authorization: `Bearer ${token}` },
+    }));
+    assert.equal(response.status, 200);
+    const cookie = response.headers.get("set-cookie")?.match(/prosperare_operational_session=([^;]+)/)?.[1];
+    assert.ok(cookie);
+    return { token, session: decodeURIComponent(cookie) };
+  }
+
+  const assistant = await sessionFor("auth-a@example.test");
+  const assistantIdentity = await authenticateOperationalSession(assistant.session);
+  assert.equal(canAccessTeamManagement(assistantIdentity.profile), false);
+
+  const admin = await sessionFor("auth-admin@example.test");
+  const adminIdentity = await authenticateOperationalSession(admin.session);
+  assert.equal(canAccessTeamManagement(adminIdentity.profile), true);
+
+  const directoryResponse = await operationalDirectoryGet(new Request("http://localhost/api/auth/operational-directory", {
+    headers: { Authorization: `Bearer ${assistant.token}` },
+  }));
+  assert.equal(directoryResponse.status, 200);
+  const directoryPayload = await directoryResponse.json();
+  assert.ok(directoryPayload.users.length > 0);
+  assert.equal(directoryPayload.users.some((item: any) => item.authUid || item.loginEmail || item.pin), false);
 });
 
 test("primeiro login e login repetido sem vínculo não criam nem promovem users", async () => {

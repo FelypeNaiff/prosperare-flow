@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/select"
 import { useFirestore, useCollection, useMemoFirebase, useUser } from "@/firebase"
 import { collection, doc, runTransaction } from "firebase/firestore"
+import { useOperationalDirectory } from "@/hooks/use-operational-directory"
 import { toast } from "@/hooks/use-toast"
 import { Layers, Building2, Calendar, Save, Loader2, User } from "lucide-react"
 import { format, parse, addMonths, lastDayOfMonth, setDate } from "date-fns"
@@ -48,8 +49,7 @@ export function CreateProcessModal({ open, onOpenChange }: { open: boolean, onOp
   const clientsQuery = useMemoFirebase(() => collection(firestore, "clients"), [firestore])
   const { data: clients = [] } = useCollection(clientsQuery)
 
-  const usersQuery = useMemoFirebase(() => collection(firestore, "users"), [firestore])
-  const { data: team = [] } = useCollection(usersQuery)
+  const { data: team = [] } = useOperationalDirectory()
   const assignmentOptions = buildAssignmentOptions(team)
 
   const processesQuery = useMemoFirebase(() => visibleProcessesQuery(firestore, userData), [firestore, userData])

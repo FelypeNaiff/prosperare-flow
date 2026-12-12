@@ -105,7 +105,7 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow read: if activeStaff() || (activeUser() && operationalUserId() == userId);
+      allow read: if administrator() || (activeUser() && operationalUserId() == userId);
       allow create: if administrator()
         && !request.resource.data.keys().hasAny(['authUid', 'loginEmail', 'accessStatus', 'accessUpdatedBy']);
       allow update: if administrator()

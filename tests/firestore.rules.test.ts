@@ -279,6 +279,13 @@ test("usuário não altera o próprio perfil", async () => {
   await assertFails(updateDoc(doc(dbFor("staffA"), "users", "staffA"), { profile: "ADMINISTRADOR" }));
 });
 
+test("assistente não lê dados administrativos de outros usuários", async () => {
+  await assertFails(getDoc(doc(dbFor("staffA"), "users", "admin")));
+  await assertSucceeds(getDoc(doc(dbFor("staffA"), "users", "staffA")));
+  await assertFails(getDocs(collection(dbFor("staffA"), "users")));
+  await assertSucceeds(getDocs(collection(dbFor("admin"), "users")));
+});
+
 test("administrador não vincula authUid pelo SDK cliente", async () => {
   await assertFails(updateDoc(doc(dbFor("admin"), "users", "staffA"), { authUid: authUids.admin }));
 });

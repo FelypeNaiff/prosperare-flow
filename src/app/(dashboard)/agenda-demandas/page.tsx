@@ -13,6 +13,7 @@ import {
   useUser
 } from "@/firebase"
 import { collection } from "firebase/firestore"
+import { useOperationalDirectory } from "@/hooks/use-operational-directory"
 import { visibleTasksQuery } from "@/lib/firestore-visibility"
 import { format, parseISO, startOfMonth, endOfMonth, eachDayOfInterval, startOfWeek, endOfWeek, isSameMonth, isToday, addMonths, subMonths, isSameDay, isBefore, startOfDay } from "date-fns"
 import { ptBR } from "date-fns/locale"
@@ -37,8 +38,7 @@ export default function AgendaDemandasPage() {
   const clientsQuery = useMemoFirebase(() => userLoaded ? collection(firestore, "clients") : null, [firestore, userLoaded])
   const { data: clients = [] } = useCollection(clientsQuery)
 
-  const usersQuery = useMemoFirebase(() => userLoaded ? collection(firestore, "users") : null, [firestore, userLoaded])
-  const { data: team = [] } = useCollection(usersQuery)
+  const { data: team = [] } = useOperationalDirectory()
 
   const templatesQuery = useMemoFirebase(() => userLoaded ? collection(firestore, "processoModelos") : null, [firestore, userLoaded])
   const { data: templates = [] } = useCollection(templatesQuery)

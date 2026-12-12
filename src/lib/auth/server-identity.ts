@@ -53,3 +53,17 @@ export async function authenticateOperationalRequest(request: Request) {
   const profile = await resolveIdentityForToken(token);
   return { token, profile };
 }
+
+export const OPERATIONAL_SESSION_COOKIE = "prosperare_operational_session";
+
+export async function authenticateOperationalSession(sessionCookie: string | undefined) {
+  if (!sessionCookie) throw new AuthenticatedIdentityError("Autenticação obrigatória.", 401);
+  try {
+    const token = await adminAuth.verifySessionCookie(sessionCookie, true);
+    const profile = await resolveIdentityForToken(token);
+    return { token, profile };
+  } catch (error) {
+    if (error instanceof AuthenticatedIdentityError) throw error;
+    throw new AuthenticatedIdentityError("Sessão inválida ou expirada.", 401);
+  }
+}

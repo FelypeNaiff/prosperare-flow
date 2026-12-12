@@ -9,6 +9,7 @@ import {
   setDocumentNonBlocking
 } from "@/firebase"
 import { collection, doc } from "firebase/firestore"
+import { useOperationalDirectory } from "@/hooks/use-operational-directory"
 import { visibleTasksQuery } from "@/lib/firestore-visibility"
 import { Plus, AlertTriangle, MessageCircle, Clock, ChevronRight, Building, User, PlayCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -40,8 +41,7 @@ export default function MobileDemandasPage() {
   const clientsQuery = useMemoFirebase(() => userLoaded ? collection(firestore, "clients") : null, [firestore, userLoaded])
   const { data: clients = [] } = useCollection(clientsQuery)
 
-  const usersQuery = useMemoFirebase(() => userLoaded ? collection(firestore, "users") : null, [firestore, userLoaded])
-  const { data: team = [] } = useCollection(usersQuery)
+  const { data: team = [] } = useOperationalDirectory()
   const assignmentOptions = useMemo(() => buildAssignmentOptions(team), [team])
 
   const templatesQuery = useMemoFirebase(() => userLoaded ? collection(firestore, "processoModelos") : null, [firestore, userLoaded])

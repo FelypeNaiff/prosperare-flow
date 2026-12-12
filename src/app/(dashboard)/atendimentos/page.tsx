@@ -37,6 +37,7 @@ import {
   useUser
 } from "@/firebase"
 import { collection, doc, writeBatch } from "firebase/firestore"
+import { useOperationalDirectory } from "@/hooks/use-operational-directory"
 import { visibleTasksQuery } from "@/lib/firestore-visibility"
 import { buildAssigneeFilterGroups, buildAssignmentOptions, matchesAssigneeReference } from "@/lib/assignees"
 import {
@@ -101,11 +102,7 @@ export default function AtendimentosPage() {
   )
   const { data: clients = [] } = useCollection(clientsQuery)
 
-  const usersQuery = useMemoFirebase(() => 
-    userLoaded ? collection(firestore, "users") : null, 
-    [firestore, userLoaded]
-  )
-  const { data: team = [] } = useCollection(usersQuery)
+  const { data: team = [] } = useOperationalDirectory()
   const assignmentOptions = useMemo(() => buildAssignmentOptions(team), [team])
 
   const templatesQuery = useMemoFirebase(() => 

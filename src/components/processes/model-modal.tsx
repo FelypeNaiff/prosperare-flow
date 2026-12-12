@@ -46,6 +46,7 @@ import {
 import { Switch } from "@/components/ui/switch"
 import { useFirestore, useCollection, useMemoFirebase } from "@/firebase"
 import { doc, collection, setDoc } from "firebase/firestore"
+import { useOperationalDirectory } from "@/hooks/use-operational-directory"
 import { toast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
@@ -59,8 +60,7 @@ export function ProcessModelModal({ open, onOpenChange, model }: any) {
   const clientsQuery = useMemoFirebase(() => collection(firestore, "clients"), [firestore])
   const { data: allClients } = useCollection(clientsQuery)
 
-  const usersQuery = useMemoFirebase(() => collection(firestore, "users"), [firestore])
-  const { data: team = [] } = useCollection(usersQuery)
+  const { data: team = [] } = useOperationalDirectory()
 
   const groupsQuery = useMemoFirebase(() => collection(firestore, "obligation_groups"), [firestore])
   const { data: dbGroups = [] } = useCollection(groupsQuery)

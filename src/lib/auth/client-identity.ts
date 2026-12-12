@@ -11,7 +11,17 @@ export async function fetchOperationalIdentity(user: User) {
   if (!response.ok) {
     throw new Error(payload.error || "Conta sem vínculo operacional autorizado.");
   }
+  const sessionResponse = await fetch("/api/auth/session", {
+    method: "POST",
+    cache: "no-store",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!sessionResponse.ok) throw new Error("Não foi possível estabelecer a sessão protegida.");
   return payload.identity;
+}
+
+export async function clearOperationalSession() {
+  await fetch("/api/auth/session", { method: "DELETE", cache: "no-store" }).catch(() => undefined);
 }
 
 export async function requestIndividualAccess(user: User) {

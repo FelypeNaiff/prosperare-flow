@@ -46,6 +46,7 @@ import {
   useUser
 } from "@/firebase"
 import { collection, query, orderBy, doc, writeBatch, type WriteBatch } from "firebase/firestore"
+import { useOperationalDirectory } from "@/hooks/use-operational-directory"
 import { cn } from "@/lib/utils"
 import { buildAssigneeFilterGroups, buildAssignmentOptions, canUserAccessProcess, matchesAssigneeReference, resolveAssigneeName } from "@/lib/assignees"
 import { visibleProcessesQuery } from "@/lib/firestore-visibility"
@@ -177,8 +178,7 @@ export default function ProcessosPage() {
   )
   const { data: clients = [] } = useCollection(clientsQuery)
 
-  const usersQuery = useMemoFirebase(() => collection(firestore, "users"), [firestore])
-  const { data: team = [] } = useCollection(usersQuery)
+  const { data: team = [] } = useOperationalDirectory()
   const assignmentOptions = useMemo(() => buildAssignmentOptions(team), [team])
   const assigneeFilterGroups = useMemo(() => buildAssigneeFilterGroups(team, (rawProcesses || []).flatMap((process: any) => [process.responsavelId, process.auxiliarId])), [team, rawProcesses])
 
