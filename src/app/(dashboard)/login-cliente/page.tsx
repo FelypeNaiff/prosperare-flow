@@ -213,6 +213,8 @@ export default function LoginClientePage() {
         cnpj: firstClient.cnpj || "",
         companyName: firstClient.nomeFantasia || firstClient.razaoSocial || "",
         empresasVinculadas,
+        allowedCnpjs: empresasVinculadas.map((empresa) => empresa.cnpj),
+        clientIds: newLogin.clientIds,
         createdAt: new Date().toISOString()
       }
 
@@ -282,7 +284,9 @@ export default function LoginClientePage() {
         fullName: editForm.fullName.toUpperCase(),
         cnpj: firstClient.cnpj || "",
         companyName: firstClient.nomeFantasia || firstClient.razaoSocial || "",
-        empresasVinculadas
+        empresasVinculadas,
+        allowedCnpjs: empresasVinculadas.map((empresa) => empresa.cnpj),
+        clientIds: editForm.clientIds
       }
 
       updateDocumentNonBlocking(userRef, updateData)

@@ -65,7 +65,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 
 export default function ContasAReceberPage() {
   const firestore = useFirestore()
-  const { user } = useUser()
+  const { user, userData } = useUser()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [searchTerm, setSearchTerm] = useState("")
   const [isNewAccountOpen, setIsNewAccountOpen] = useState(false)
@@ -203,6 +203,7 @@ export default function ContasAReceberPage() {
       id: auditId,
       module: "receivables",
       action,
+      actorId: userData?.id || null,
       actorName: user?.displayName || user?.email || "Operador",
       actorEmail: user?.email || null,
       createdAt: new Date().toISOString(),

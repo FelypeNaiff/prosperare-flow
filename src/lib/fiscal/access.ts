@@ -1,5 +1,5 @@
-import type { DecodedIdToken } from "firebase-admin/auth";
-import { adminAuth, adminDb } from "./firebase-admin";
+import { authenticateOperationalRequest, AuthenticatedIdentityError } from "@/lib/auth/server-identity";
+import { adminDb } from "./firebase-admin";
 import { resolveFiscalDataMode } from "./data-mode";
 
 export class FiscalAccessError extends Error {
@@ -7,16 +7,14 @@ export class FiscalAccessError extends Error {
 }
 
 export async function authenticateFiscalRequest(request: Request) {
-  const header = request.headers.get("authorization") || "";
-  if (!header.startsWith("Bearer ")) throw new FiscalAccessError("Autenticação obrigatória.", 401);
-  let token: DecodedIdToken;
-  try { token = await adminAuth.verifyIdToken(header.slice(7), true); }
-  catch { throw new FiscalAccessError("Sessão inválida ou expirada.", 401); }
-  const snap = await adminDb.collection("users").doc(token.uid).get();
-  if (!snap.exists || String(snap.data()?.status || "ATIVO").toUpperCase() !== "ATIVO") {
-    throw new FiscalAccessError("Usuário sem perfil ativo.");
+  try {
+    return await authenticateOperationalRequest(request);
+  } catch (error) {
+    if (error instanceof AuthenticatedIdentityError) {
+      throw new FiscalAccessError(error.message, error.status);
+    }
+    throw error;
   }
-  return { token, profile: snap.data()! };
 }
 
 export function cleanCnpj(value: unknown) {

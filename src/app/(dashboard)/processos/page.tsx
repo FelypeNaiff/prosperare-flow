@@ -46,8 +46,11 @@ import {
   useUser
 } from "@/firebase"
 import { collection, query, orderBy, doc, writeBatch, type WriteBatch } from "firebase/firestore"
+import { useOperationalDirectory } from "@/hooks/use-operational-directory"
 import { cn } from "@/lib/utils"
-import { buildAssigneeFilterOptions, buildAssignmentOptions, canUserAccessProcess, matchesAssigneeReference, resolveAssigneeName } from "@/lib/assignees"
+import { buildAssigneeFilterGroups, buildAssignmentOptions, matchesAssigneeReference, resolveAssigneeName } from "@/lib/assignees"
+import { visibleProcessesQuery } from "@/lib/firestore-visibility"
+import { canEditProcess, isCollectiveProcess, isProcessAdministrator } from "@/lib/process-permissions"
 import { ProcessDetailsDrawer } from "@/components/processes/process-details-drawer"
 import { CreateProcessModal } from "@/components/processes/create-process-modal"
 import { format, parseISO, addMonths, subMonths, startOfMonth, isValid } from "date-fns"
@@ -167,10 +170,7 @@ export default function ProcessosPage() {
 
   const [isBatchUpdating, setIsBatchUpdating] = useState(false)
 
-  const processesQuery = useMemoFirebase(() => 
-    userLoaded ? query(collection(firestore, "processes"), orderBy("prazo", "asc")) : null, 
-    [firestore, userLoaded]
-  )
+  const processesQuery = useMemoFirebase(() => userLoaded ? visibleProcessesQuery(firestore, userData, true) : null, [firestore, userData, userLoaded])
   const { data: rawProcesses = [], isLoading } = useCollection(processesQuery)
 
   const clientsQuery = useMemoFirebase(() => 
@@ -179,10 +179,10 @@ export default function ProcessosPage() {
   )
   const { data: clients = [] } = useCollection(clientsQuery)
 
-  const usersQuery = useMemoFirebase(() => collection(firestore, "users"), [firestore])
-  const { data: team = [] } = useCollection(usersQuery)
+  const { data: team = [] } = useOperationalDirectory()
   const assignmentOptions = useMemo(() => buildAssignmentOptions(team), [team])
-  const assigneeFilterOptions = useMemo(() => buildAssigneeFilterOptions(team, (rawProcesses || []).flatMap((process: any) => [process.responsavelId, process.auxiliarId])), [team, rawProcesses])
+  const administrator = isProcessAdministrator(userData)
+  const assigneeFilterGroups = useMemo(() => buildAssigneeFilterGroups(team, (rawProcesses || []).flatMap((process: any) => [process.responsavelId, process.auxiliarId])), [team, rawProcesses])
 
   const getSelectedProcesses = () => {
     if (selectedIds.length === 0) return []
@@ -223,6 +223,10 @@ export default function ProcessosPage() {
   }
 
   const handleBatchAssign = async () => {
+    if (!administrator) {
+      toast({ title: "Acesso negado", description: "Somente administradores podem transferir processos.", variant: "destructive" })
+      return
+    }
     if (!batchAssignee) return
     if (batchAssignee !== "Geral" && !assignmentOptions.some((option) => option.id === batchAssignee)) {
       toast({ title: "Responsável indisponível", description: "Selecione um usuário ativo do cadastro oficial.", variant: "destructive" })
@@ -259,6 +263,10 @@ export default function ProcessosPage() {
     if (!batchStatusValue) return
     const selected = getSelectedProcesses()
     if (!selected || selected.length === 0) return
+    if (selected.some(process => !canEditProcess(process, userData))) {
+      toast({ title: "Seleção somente leitura", description: "Remova processos atribuídos a outros funcionários.", variant: "destructive" })
+      return
+    }
     setIsBatchUpdating(true);
     try {
       const batch = writeBatch(firestore)
@@ -286,6 +294,10 @@ export default function ProcessosPage() {
   }
 
   const handleBatchDelete = async () => {
+    if (!administrator) {
+      toast({ title: "Acesso negado", description: "Somente administradores podem excluir processos.", variant: "destructive" })
+      return
+    }
     const selected = getSelectedProcesses()
     if (!selected || selected.length === 0) return
     setIsBatchUpdating(true);
@@ -328,9 +340,11 @@ export default function ProcessosPage() {
 
       if (!matchesSearch) return false
 
-      if (!canUserAccessProcess(p, userData)) return false
-
-      const matchesAssignee = filtroResponsavel === "todas" ? true : (matchesAssigneeReference(p.responsavelId, filtroResponsavel) || matchesAssigneeReference(p.auxiliarId, filtroResponsavel))
+      const matchesAssignee = filtroResponsavel === "todas"
+        ? true
+        : filtroResponsavel === "coletivos"
+          ? isCollectiveProcess(p)
+          : (matchesAssigneeReference(p.responsavelId, filtroResponsavel) || matchesAssigneeReference(p.auxiliarId, filtroResponsavel))
       const matchesDept = filtroDepartamento === "todos" || 
         (p.departamento && String(p.departamento).toLowerCase().trim().includes(filtroDepartamento.toLowerCase().trim()))
       const matchesStatus = filtroStatus === "todos" ? true : p.situacao === filtroStatus
@@ -474,7 +488,7 @@ export default function ProcessosPage() {
         >
           Todos
         </Button>
-        {assigneeFilterOptions.map(assignee => (
+        {assigneeFilterGroups.active.map(assignee => (
           <Button 
             key={assignee.id}
             variant="outline"
@@ -489,7 +503,35 @@ export default function ProcessosPage() {
             {assignee.label}
           </Button>
         ))}
+        <Button
+          variant="outline"
+          onClick={() => setFiltroResponsavel("coletivos")}
+          className={cn("h-8 text-xs font-medium rounded-full border shadow-none", filtroResponsavel === "coletivos" ? "bg-blue-50 text-blue-700 border-blue-200" : "bg-white text-slate-600 border-slate-200")}
+        >
+          Geral / Sem responsável
+        </Button>
       </div>
+
+      {assigneeFilterGroups.historical.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-4 mb-4">
+          <span className="text-xs font-medium text-slate-400">Responsáveis históricos:</span>
+          {assigneeFilterGroups.historical.map(assignee => (
+            <Button
+              key={assignee.id}
+              variant="outline"
+              onClick={() => setFiltroResponsavel(assignee.id)}
+              className={cn(
+                "h-8 text-xs font-medium rounded-full transition-all border shadow-none",
+                filtroResponsavel === assignee.id
+                  ? "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-50 hover:text-amber-700"
+                  : "bg-white text-slate-500 border-dashed border-slate-300 hover:bg-slate-50 hover:text-slate-600"
+              )}
+            >
+              {assignee.label}
+            </Button>
+          ))}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-4 mb-4">
         <span className="text-xs font-medium text-slate-400">Filtrar por Departamento:</span>
@@ -600,7 +642,7 @@ export default function ProcessosPage() {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
-              <DropdownMenuItem 
+              {administrator && <DropdownMenuItem
                 onClick={() => {
                   if (selectedIds.length === 0) {
                     toast({ title: "Atenção", description: "Selecione pelo menos um processo.", variant: "destructive" })
@@ -611,7 +653,7 @@ export default function ProcessosPage() {
                 className="font-medium text-xs gap-2 text-slate-600"
               >
                 <UserPlus className="h-3.5 w-3.5" /> Alterar Responsável
-              </DropdownMenuItem>
+              </DropdownMenuItem>}
               <DropdownMenuItem 
                 onClick={() => {
                   if (selectedIds.length === 0) {
@@ -624,8 +666,8 @@ export default function ProcessosPage() {
               >
                 <Layers className="h-3.5 w-3.5" /> Alterar Status em Lote
               </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem 
+              {administrator && <DropdownMenuSeparator />}
+              {administrator && <DropdownMenuItem
                 onClick={() => {
                   if (selectedIds.length === 0) {
                     toast({ title: "Atenção", description: "Selecione pelo menos um processo.", variant: "destructive" })
@@ -636,7 +678,7 @@ export default function ProcessosPage() {
                 className="font-medium text-xs gap-2 text-rose-600 focus:bg-rose-50 focus:text-rose-600"
               >
                 <Trash2 className="h-3.5 w-3.5" /> Apagar Processos Selecionados
-              </DropdownMenuItem>
+              </DropdownMenuItem>}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -649,9 +691,9 @@ export default function ProcessosPage() {
               <TableRow className="hover:bg-transparent border-b border-slate-200">
                 <TableHead className="w-12 text-center pl-4 py-3">
                   <Checkbox 
-                    checked={selectedIds.length === filteredProcesses.length && filteredProcesses.length > 0}
+                    checked={selectedIds.length === filteredProcesses.filter(item => canEditProcess(item, userData)).length && selectedIds.length > 0}
                     onCheckedChange={(checked) => {
-                      if (checked) setSelectedIds(filteredProcesses.map(i => i.id))
+                      if (checked) setSelectedIds(filteredProcesses.filter(i => canEditProcess(i, userData)).map(i => i.id))
                       else setSelectedIds([])
                     }}
                     className="border-slate-300 data-[state=checked]:bg-blue-600 data-[state=checked]:border-blue-600"
@@ -794,6 +836,7 @@ export default function ProcessosPage() {
                                       <TableCell className="w-10 text-center pl-4 py-3">
                                         <Checkbox 
                                           checked={selectedIds.includes(p.id)}
+                                          disabled={!canEditProcess(p, userData)}
                                           onCheckedChange={(checked) => {
                                             if (checked) setSelectedIds(prev => [...prev, p.id])
                                             else setSelectedIds(prev => prev.filter(id => id !== p.id))

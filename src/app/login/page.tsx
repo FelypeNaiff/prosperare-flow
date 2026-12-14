@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from "react"
-import { useAuth, useUser, useFirestore } from "@/firebase"
+import { useAuth, useUser } from "@/firebase"
 import { useRouter } from "next/navigation"
 import { TrendingUp, Loader2, MessageSquare, Mail, Lock, Eye, EyeOff, LogIn } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -9,18 +9,17 @@ import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { toast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
+import { fetchOperationalIdentity } from "@/lib/auth/client-identity"
 import { 
   signInWithEmailAndPassword, 
   signInWithPopup, 
   GoogleAuthProvider,
   signOut
 } from "firebase/auth"
-import { doc, getDoc } from "firebase/firestore"
 
 export default function LoginPage() {
   const auth = useAuth()
-  const firestore = useFirestore()
-  const { user, isUserLoading, setSelectedUser } = useUser()
+  const { user, selectedUser, isUserLoading, userLoaded } = useUser()
   const router = useRouter()
 
   const [activeTab, setActiveTab] = useState<"cliente" | "equipe">("cliente")
@@ -31,7 +30,6 @@ export default function LoginPage() {
   const [isGoogleLoggingIn, setIsGoogleLoggingIn] = useState(false)
 
   const handleClienteLoginRedirect = (userData: any) => {
-    setSelectedUser(userData)
     const companyList = userData.empresasVinculadas || []
     if (companyList.length > 1) {
       router.push("/portal/selecionar-empresa")
@@ -48,31 +46,21 @@ export default function LoginPage() {
     }
   }
 
+  const redirectAuthenticatedIdentity = (identity: any) => {
+    const role = String(identity.role || identity.profile || "").toUpperCase()
+    if (role === "CLIENTE") {
+      handleClienteLoginRedirect(identity)
+    } else {
+      router.push("/dashboard")
+    }
+  }
+
   // Auto redirect if user is already authenticated on mount
   useEffect(() => {
-    const handleAutoRedirect = async () => {
-      if (user && !isUserLoading) {
-        try {
-          const userDocRef = doc(firestore, "users", user.uid)
-          const userDoc = await getDoc(userDocRef)
-          if (userDoc.exists()) {
-            const data = userDoc.data()
-            const role = (data.role || data.profile || '').toUpperCase()
-            if (role === 'CLIENTE') {
-              handleClienteLoginRedirect(data)
-            } else {
-              router.push("/escolha-usuario")
-            }
-          } else {
-            router.push("/escolha-usuario")
-          }
-        } catch (e) {
-          router.push("/escolha-usuario")
-        }
-      }
-    }
-    handleAutoRedirect()
-  }, [user, isUserLoading, router, firestore, setSelectedUser])
+    if (!userLoaded || isUserLoading || !user) return
+    if (selectedUser) redirectAuthenticatedIdentity(selectedUser)
+    else router.push("/escolha-usuario")
+  }, [user, selectedUser, isUserLoading, userLoaded, router])
 
   const handleEmailLogin = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -88,50 +76,9 @@ export default function LoginPage() {
     setIsLoading(true)
     try {
       const credential = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password)
-      const firebaseUser = credential.user
-
-      // Buscar perfil na base do Firestore
-      const userDocRef = doc(firestore, "users", firebaseUser.uid)
-      const userDoc = await getDoc(userDocRef)
-
-      if (userDoc.exists()) {
-        const data = userDoc.data()
-        const role = (data.role || data.profile || '').toUpperCase()
-        const status = (data.status || 'ATIVO').toUpperCase()
-
-        if (status !== 'ATIVO') {
-          await signOut(auth)
-          toast({
-            variant: "destructive",
-            title: "Acesso Inativo",
-            description: "Esta credencial operacional está inativa no momento."
-          })
-          setIsLoading(false)
-          return
-        }
-
-        if (role === 'CLIENTE') {
-          toast({
-            title: "Acesso Liberado!",
-            description: `Bem-vindo ao portal, ${data.fullName || 'Cliente'}.`
-          })
-          handleClienteLoginRedirect(data)
-        } else {
-          // Usuários administrativos / equipe
-          toast({
-            title: "Sessão Iniciada",
-            description: "Redirecionando para a área operacional."
-          })
-          router.push("/dashboard")
-        }
-      } else {
-        await signOut(auth)
-        toast({
-          variant: "destructive",
-          title: "Cadastro não localizado",
-          description: "Nenhum perfil operacional foi vinculado a este e-mail."
-        })
-      }
+      const identity = await fetchOperationalIdentity(credential.user)
+      toast({ title: "Sessão Iniciada", description: "Identidade individual validada." })
+      redirectAuthenticatedIdentity(identity)
     } catch (error: any) {
       console.error("Email Login error:", error)
       let errorMessage = "Senha incorreta ou e-mail inválido."
@@ -142,6 +89,9 @@ export default function LoginPage() {
         errorMessage = "Cadastro não encontrado no sistema de acesso."
       } else if (error.code === 'auth/too-many-requests') {
         errorMessage = "Múltiplas tentativas falhas. Conta bloqueada temporariamente."
+      } else if (auth.currentUser) {
+        await signOut(auth)
+        errorMessage = error.message || "Conta sem vínculo operacional autorizado."
       }
       
       toast({
@@ -159,79 +109,9 @@ export default function LoginPage() {
     try {
       const provider = new GoogleAuthProvider()
       const result = await signInWithPopup(auth, provider)
-      const firebaseUser = result.user
-
-      const userDocRef = doc(firestore, "users", firebaseUser.uid)
-      let userDoc = await getDoc(userDocRef)
-
-      const seedAdmins = [
-        'pscsucesso@gmail.com', 
-        'felypenaiff01@gmail.com', 
-        'thalyssonluiz@gmail.com',
-        'cpgama79@gmail.com',
-        'marrypassosmarques@gmail.com',
-        'thalyssonluiz20@gmail.com'
-      ]
-
-      let data = userDoc.exists() ? userDoc.data() : null
-
-      // Provisão automática para os administradores do sistema
-      if (!data && seedAdmins.includes(firebaseUser.email || "")) {
-        const name = firebaseUser.email?.includes('felype') ? 'FELYPE NAIFF' : 
-                     firebaseUser.email?.includes('thalysson') ? 'THALYSSON LUIZ' : 
-                     firebaseUser.email?.includes('cpgama79') ? 'CP GAMA' :
-                     firebaseUser.email?.includes('marrypassosmarques') ? 'MARRY PASSOS' : 'ADMINISTRADOR GERAL'
-
-        const { setDoc } = await import("firebase/firestore")
-        await setDoc(userDocRef, {
-          id: firebaseUser.uid,
-          fullName: name,
-          email: firebaseUser.email,
-          profile: 'ADMINISTRADOR',
-          status: 'ATIVO',
-          createdAt: new Date().toISOString()
-        }, { merge: true })
-
-        userDoc = await getDoc(userDocRef)
-        data = userDoc.data() ?? null
-      }
-
-      if (data) {
-        const role = (data.role || data.profile || '').toUpperCase()
-        const status = (data.status || 'ATIVO').toUpperCase()
-
-        if (status !== 'ATIVO') {
-          await signOut(auth)
-          toast({
-            variant: "destructive",
-            title: "Acesso Inativo",
-            description: "Esta credencial operacional está inativa no momento."
-          })
-          setIsGoogleLoggingIn(false)
-          return
-        }
-
-        if (role === 'CLIENTE') {
-          toast({
-            title: "Acesso Liberado!",
-            description: `Bem-vindo ao portal, ${data.fullName || 'Cliente'}.`
-          })
-          handleClienteLoginRedirect(data)
-        } else {
-          toast({
-            title: "Sessão Iniciada",
-            description: "Redirecionando para a área operacional."
-          })
-          router.push("/dashboard")
-        }
-      } else {
-        await signOut(auth)
-        toast({
-          variant: "destructive",
-          title: "Não autorizado",
-          description: "E-mail não está cadastrado no sistema da equipe."
-        })
-      }
+      const identity = await fetchOperationalIdentity(result.user)
+      toast({ title: "Sessão Iniciada", description: "Identidade individual validada." })
+      redirectAuthenticatedIdentity(identity)
     } catch (error: any) {
       console.error("Google Login error:", error)
       if (
@@ -241,6 +121,7 @@ export default function LoginPage() {
         setIsGoogleLoggingIn(false)
         return
       }
+      if (auth.currentUser) await signOut(auth)
       toast({
         variant: "destructive",
         title: "Erro de Autenticação",

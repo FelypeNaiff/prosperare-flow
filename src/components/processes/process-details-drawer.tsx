@@ -44,12 +44,14 @@ import { Textarea } from "@/components/ui/textarea"
 import { Input } from "@/components/ui/input"
 import { useFirestore, useCollection, useMemoFirebase, useUser } from "@/firebase"
 import { arrayUnion, collection, doc, writeBatch, type WriteBatch } from "firebase/firestore"
+import { useOperationalDirectory } from "@/hooks/use-operational-directory"
 import { cn } from "@/lib/utils"
 import { buildAssignmentOptions, resolveAssigneeName } from "@/lib/assignees"
 import { Label } from "@/components/ui/label"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/hooks/use-toast"
+import { canEditProcess, isCollectiveProcess, isProcessAdministrator } from "@/lib/process-permissions"
 
 const toDateInputValue = (value?: string) => {
   if (!value) return ""
@@ -61,7 +63,7 @@ const toDateInputValue = (value?: string) => {
 
 export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
   const firestore = useFirestore()
-  const { userData } = useUser()
+  const { user, userData } = useUser()
   const [localProcess, setLocalProcess] = useState<any>(null)
   const [localTarefas, setLocalTarefas] = useState<any[]>([])
   const [isSaving, setIsSaving] = useState(false)
@@ -70,8 +72,7 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
   const [mentionSearch, setMentionSearch] = useState("")
   const [mentionStart, setMentionStart] = useState(-1)
   
-  const usersQuery = useMemoFirebase(() => collection(firestore, "users"), [firestore])
-  const { data: team = [] } = useCollection(usersQuery)
+  const { data: team = [] } = useOperationalDirectory()
   const assignmentOptions = buildAssignmentOptions(team)
 
   useEffect(() => {
@@ -82,6 +83,9 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
   }, [process])
 
   if (!process || !localProcess) return null
+  const administrator = isProcessAdministrator(userData)
+  const editable = canEditProcess(localProcess, userData)
+  const collective = isCollectiveProcess(localProcess)
 
   const addNotification = (batch: WriteBatch, userId: string, title: string, message: string, type: 'assignment' | 'mention', createdAt: string) => {
     const notificationRef = doc(collection(firestore, "notifications"))
@@ -116,7 +120,7 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
   }
 
   const handleUpdate = async (field: string, value: any) => {
-    if (isSaving || localProcess[field] === value) return
+    if (isSaving || !editable || localProcess[field] === value) return
     setIsSaving(true)
     const previousValue = localProcess[field]
     const occurredAt = new Date().toISOString()
@@ -134,7 +138,7 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
       if (selectedUser?.id) {
         addNotification(
           batch,
-          selectedUser.id,
+          String(selectedUser.id),
           field === 'responsavelId' ? "Novo Processo Atribuído" : "Você é Auxiliar em um Processo",
           `Você foi definido como ${field === 'responsavelId' ? 'Responsável' : 'Auxiliar'} no processo "${localProcess.nomeProcesso}" para ${localProcess.client?.corporateName}.`,
           'assignment',
@@ -155,8 +159,31 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
     }
   }
 
+  const handleClaimProcess = async () => {
+    const operationalUserId = String(userData?.operationalUserId || userData?.id || "").trim()
+    if (!operationalUserId || !collective || isSaving) return
+    setIsSaving(true)
+    try {
+      const token = await user?.getIdToken()
+      if (!token) throw new Error("UNAUTHENTICATED")
+      const response = await fetch(`/api/processes/${encodeURIComponent(localProcess.id)}/claim`, {
+        method: "POST",
+        cache: "no-store",
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      const payload = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(payload.error || "PROCESS_ALREADY_ASSIGNED")
+      setLocalProcess((current: any) => ({ ...current, responsavelId: operationalUserId }))
+      toast({ title: "Processo assumido", description: "A responsabilidade foi registrada com auditoria." })
+    } catch {
+      toast({ title: "Processo indisponível", description: "Outro funcionário pode ter assumido este processo. Atualize a página.", variant: "destructive" })
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
   const toggleTarefa = async (tarefaId: string) => {
-    if (isSaving) return
+    if (isSaving || !editable) return
     const newTarefas = localTarefas.map(t => 
       t.id === tarefaId ? { ...t, situacao: t.situacao === 'concluido' ? 'a_fazer' : 'concluido' } : t
     )
@@ -209,7 +236,7 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
   }
 
   const handleAddComment = async () => {
-    if (!newComment.trim() || isSaving) return
+    if (!newComment.trim() || isSaving || !editable) return
     if (newComment.trim().length > 2000) {
       toast({ title: "Comentário muito longo", description: "Use no máximo 2.000 caracteres.", variant: "destructive" })
       return
@@ -333,7 +360,7 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
               <div className="flex flex-wrap items-center gap-4">
                 <div className="space-y-1">
                   <Label className="text-[9px] font-black uppercase text-[#98A7AA]">Situação Atual</Label>
-                  <Select value={localProcess.situacao} disabled={isSaving} onValueChange={(v) => handleUpdate('situacao', v)}>
+                  <Select value={localProcess.situacao} disabled={isSaving || !editable} onValueChange={(v) => handleUpdate('situacao', v)}>
                     <SelectTrigger className="w-[180px] h-9 border-[#D2D7DB] bg-white font-black text-[10px] uppercase">
                       <SelectValue />
                     </SelectTrigger>
@@ -353,7 +380,7 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
                   </div>
                   <div className="flex flex-col flex-1">
                     <span className="text-[8px] font-black text-[#98A7AA] uppercase leading-none mb-1">Responsável</span>
-                    <Select value={localProcess.responsavelId} disabled={isSaving} onValueChange={(v) => handleUpdate('responsavelId', v)}>
+                    <Select value={localProcess.responsavelId || "Geral"} disabled={isSaving || !administrator} onValueChange={(v) => handleUpdate('responsavelId', v)}>
                       <SelectTrigger className="h-5 border-none p-0 text-[10px] font-bold text-[#2C4156] shadow-none focus:ring-0">
                         <SelectValue placeholder="Escolher..." />
                       </SelectTrigger>
@@ -374,7 +401,7 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
                   </div>
                   <div className="flex flex-col flex-1">
                     <span className="text-[8px] font-black text-[#98A7AA] uppercase leading-none mb-1">Auxiliar</span>
-                    <Select value={localProcess.auxiliarId || "Nenhum"} disabled={isSaving} onValueChange={(v) => handleUpdate('auxiliarId', v)}>
+                    <Select value={localProcess.auxiliarId || "Nenhum"} disabled={isSaving || !administrator} onValueChange={(v) => handleUpdate('auxiliarId', v)}>
                       <SelectTrigger className="h-5 border-none p-0 text-[10px] font-bold text-[#2C4156] shadow-none focus:ring-0">
                         <SelectValue placeholder="Escolher..." />
                       </SelectTrigger>
@@ -399,7 +426,7 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
                       id="process-deadline"
                       type="date"
                       value={toDateInputValue(localProcess.prazo)}
-                      disabled={isSaving}
+                      disabled={isSaving || !editable}
                       onChange={(event) => {
                         const value = event.target.value
                         if (value) handleUpdate("prazo", new Date(`${value}T12:00:00`).toISOString())
@@ -413,13 +440,23 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
 
             <ScrollArea className="flex-1">
               <div className="p-8 space-y-8">
+                {!administrator && collective && (
+                  <Button onClick={handleClaimProcess} disabled={isSaving} className="bg-blue-600 text-white hover:bg-blue-700">
+                    <UserPlus className="mr-2 h-4 w-4" /> Assumir este processo
+                  </Button>
+                )}
+                {!editable && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-800">
+                    Somente leitura: este processo está atribuído a outro funcionário.
+                  </div>
+                )}
                 <div className="space-y-3">
                   <Label className="text-[10px] font-black uppercase text-[#98A7AA] tracking-widest">Observações do Processo</Label>
                   <Textarea 
                     className="h-32 border-[#D2D7DB] text-sm focus:ring-[#2563EB]" 
                     key={localProcess.id}
                     defaultValue={localProcess.descricao}
-                    disabled={isSaving}
+                    disabled={isSaving || !editable}
                     onBlur={(e) => handleUpdate('descricao', e.target.value)}
                     placeholder="Adicione informações relevantes..."
                   />
@@ -441,6 +478,7 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
                           placeholder="Digite seu comentário. Use @Nome para mencionar alguém..."
                           value={newComment}
                           onChange={handleTextChange}
+                          disabled={!editable}
                         />
 
                         {showMentions && filteredTeam.length > 0 && (
@@ -462,7 +500,7 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
                         <Button 
                           className="absolute bottom-2 right-2 h-8 bg-[#2563EB] text-[10px] font-black uppercase gap-2"
                           onClick={handleAddComment}
-                          disabled={isSaving || !newComment.trim()}
+                          disabled={isSaving || !editable || !newComment.trim()}
                         >
                           <Send className="h-3 w-3" /> Enviar
                         </Button>
@@ -523,7 +561,7 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
                         <Checkbox 
                           checked={tarefa.situacao === 'concluido'} 
                           onCheckedChange={() => toggleTarefa(tarefa.id)} 
-                          disabled={isSaving}
+                          disabled={isSaving || !editable}
                           className="mt-1 h-5 w-5 rounded-lg"
                         />
                         <div className="flex-1">

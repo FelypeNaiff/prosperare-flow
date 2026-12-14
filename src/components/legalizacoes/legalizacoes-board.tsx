@@ -5,6 +5,7 @@ import { collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, getDocs, get
 import { firestore as db } from "@/firebase/init"
 import { useToast } from "@/hooks/use-toast"
 import { useUser } from "@/firebase"
+import { useOperationalDirectory } from "@/hooks/use-operational-directory"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area"
@@ -833,6 +834,7 @@ function ProcessCard({
 // ─── Main Board ───────────────────────────────────────────────────────────────
 
 export function LegalizacoesBoard() {
+  const { data: operationalDirectory } = useOperationalDirectory()
   const { toast } = useToast()
   const { selectedUser } = useUser()
   const [processes, setProcesses] = useState<Process[]>([])
@@ -1212,32 +1214,17 @@ export function LegalizacoesBoard() {
   }, [])
 
   useEffect(() => {
-    const unsubscribe = onSnapshot(
-      collection(db, "users"),
-      (snapshot) => {
-        const activeMembers = snapshot.docs
-          .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() } as Record<string, any> & { id: string }))
-          .filter((user) => String(user.status || "ATIVO").toUpperCase() === "ATIVO")
-          .filter((user) => String(user.profile || "").toUpperCase() !== "CLIENTE")
-          .map((user) => {
-            const name = String(user.fullName || user.name || user.email || "").trim()
-            return {
-              id: user.id,
-              name,
-              initials: getInitials(name),
-              color: "bg-blue-600",
-            }
-          })
-          .filter((user) => Boolean(user.name))
-          .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))
-
-        setTeamMembers(activeMembers)
-      },
-      (error) => console.error("Erro ao carregar usuários ativos:", error),
-    )
-
-    return () => unsubscribe()
-  }, [])
+    const activeMembers = operationalDirectory
+      .filter((user) => String(user.status || "ATIVO").toUpperCase() === "ATIVO")
+      .filter((user) => String(user.profile || "").toUpperCase() !== "CLIENTE")
+      .map((user) => {
+        const name = String(user.fullName || user.name || "").trim()
+        return { id: String(user.id), name, initials: getInitials(name), color: "bg-blue-600" }
+      })
+      .filter((user) => Boolean(user.name))
+      .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))
+    setTeamMembers(activeMembers)
+  }, [operationalDirectory])
 
   const saveColumnsConfig = async (updatedColumns: ColumnConfig[]) => {
     setColumns(updatedColumns)

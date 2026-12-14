@@ -19,14 +19,17 @@ import {
   SelectTrigger, 
   SelectValue 
 } from "@/components/ui/select"
-import { useFirestore, useCollection, useMemoFirebase } from "@/firebase"
+import { useFirestore, useCollection, useMemoFirebase, useUser } from "@/firebase"
 import { collection, doc, runTransaction } from "firebase/firestore"
+import { useOperationalDirectory } from "@/hooks/use-operational-directory"
 import { toast } from "@/hooks/use-toast"
 import { Layers, Building2, Calendar, Save, Loader2, User } from "lucide-react"
 import { format, parse, addMonths, lastDayOfMonth, setDate } from "date-fns"
 import { MultiClientSearchSelect } from "@/components/clients/multi-client-search-select"
 import { getProcessDocumentId } from "@/lib/process-generation"
 import { buildAssignmentOptions } from "@/lib/assignees"
+import { visibleProcessesQuery } from "@/lib/firestore-visibility"
+import { canAssignProcessTo, isProcessAdministrator } from "@/lib/process-permissions"
 
 const getCompetenceKey = (value: any) => {
   if (!value) return ""
@@ -38,6 +41,7 @@ const getCompetenceKey = (value: any) => {
 
 export function CreateProcessModal({ open, onOpenChange }: { open: boolean, onOpenChange: (v: boolean) => void }) {
   const firestore = useFirestore()
+  const { userData } = useUser()
   const [isSaving, setIsSaving] = useState(false)
 
   const modelsQuery = useMemoFirebase(() => collection(firestore, "processoModelos"), [firestore])
@@ -46,11 +50,12 @@ export function CreateProcessModal({ open, onOpenChange }: { open: boolean, onOp
   const clientsQuery = useMemoFirebase(() => collection(firestore, "clients"), [firestore])
   const { data: clients = [] } = useCollection(clientsQuery)
 
-  const usersQuery = useMemoFirebase(() => collection(firestore, "users"), [firestore])
-  const { data: team = [] } = useCollection(usersQuery)
+  const { data: team = [] } = useOperationalDirectory()
   const assignmentOptions = buildAssignmentOptions(team)
+  const administrator = isProcessAdministrator(userData)
+  const availableAssignmentOptions = assignmentOptions.filter((option) => canAssignProcessTo(option.id, userData))
 
-  const processesQuery = useMemoFirebase(() => collection(firestore, "processes"), [firestore])
+  const processesQuery = useMemoFirebase(() => visibleProcessesQuery(firestore, userData), [firestore, userData])
   const { data: existingProcesses = [] } = useCollection(processesQuery)
 
   const [formData, setFormData] = useState({
@@ -152,9 +157,13 @@ export function CreateProcessModal({ open, onOpenChange }: { open: boolean, onOp
         }
 
         processEntries.forEach(({ client, duplicateKey, processRef }) => {
-          const finalResponsible = formData.responsavelId === "Padrao"
-            ? (model.responsavelPadraoId !== "Geral" ? model.responsavelPadraoId : (client.accountingContactUserId || "Geral"))
+          const defaultResponsible = model.responsavelPadraoId !== "Geral" ? model.responsavelPadraoId : (client.accountingContactUserId || "Geral")
+          const requestedResponsible = formData.responsavelId === "Padrao"
+            ? defaultResponsible
             : formData.responsavelId
+          const finalResponsible = administrator || canAssignProcessTo(requestedResponsible, userData)
+            ? requestedResponsible
+            : "Geral"
           if (finalResponsible !== "Geral" && !assignmentOptions.some((option) => option.id === finalResponsible)) {
             throw new Error("O responsável padrão não é um usuário ativo do cadastro oficial.")
           }
@@ -259,7 +268,8 @@ export function CreateProcessModal({ open, onOpenChange }: { open: boolean, onOp
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="Padrao" className="font-bold">USAR PADRÃO DO MODELO/CLIENTE</SelectItem>
-                    {assignmentOptions.map((option) => (
+                    <SelectItem value="Geral" className="text-xs font-bold uppercase">GERAL / SEM RESPONSÁVEL</SelectItem>
+                    {availableAssignmentOptions.map((option) => (
                       <SelectItem key={option.id} value={option.id} className="text-xs font-bold uppercase">{option.label}</SelectItem>
                     ))}
                   </SelectContent>
