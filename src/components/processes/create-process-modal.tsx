@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { 
   Dialog, 
   DialogContent, 
@@ -26,6 +26,7 @@ import { Layers, Building2, Calendar, Save, Loader2, User } from "lucide-react"
 import { format, parse, addMonths, lastDayOfMonth, setDate } from "date-fns"
 import { MultiClientSearchSelect } from "@/components/clients/multi-client-search-select"
 import { getProcessDocumentId } from "@/lib/process-generation"
+import { buildAssignmentOptions } from "@/lib/assignees"
 
 const getCompetenceKey = (value: any) => {
   if (!value) return ""
@@ -47,6 +48,7 @@ export function CreateProcessModal({ open, onOpenChange }: { open: boolean, onOp
 
   const usersQuery = useMemoFirebase(() => collection(firestore, "users"), [firestore])
   const { data: team = [] } = useCollection(usersQuery)
+  const assignmentOptions = useMemo(() => buildAssignmentOptions(team), [team])
 
   const processesQuery = useMemoFirebase(() => collection(firestore, "processes"), [firestore])
   const { data: existingProcesses = [] } = useCollection(processesQuery)
@@ -70,6 +72,14 @@ export function CreateProcessModal({ open, onOpenChange }: { open: boolean, onOp
 
     if (isSporadic && !formData.customDeadline) {
       toast({ title: "Atenção", description: "Para processos esporádicos, o prazo de entrega é obrigatório.", variant: "destructive" })
+      return
+    }
+
+    const selectedAssignee = formData.responsavelId === "Padrao"
+      ? null
+      : assignmentOptions.find(option => option.id === formData.responsavelId)
+    if (formData.responsavelId !== "Padrao" && !selectedAssignee) {
+      toast({ title: "Responsável indisponível", description: "Selecione um funcionário ativo.", variant: "destructive" })
       return
     }
 
@@ -152,7 +162,7 @@ export function CreateProcessModal({ open, onOpenChange }: { open: boolean, onOp
         processEntries.forEach(({ client, duplicateKey, processRef }) => {
           const finalResponsible = formData.responsavelId === "Padrao"
             ? (model.responsavelPadraoId !== "Geral" ? model.responsavelPadraoId : (client.accountingContactUserId || "Geral"))
-            : formData.responsavelId
+            : selectedAssignee!.name
 
           transaction.set(processRef, {
             id: processRef.id,
@@ -254,8 +264,8 @@ export function CreateProcessModal({ open, onOpenChange }: { open: boolean, onOp
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="Padrao" className="font-bold">USAR PADRÃO DO MODELO/CLIENTE</SelectItem>
-                    {team?.map(u => (
-                      <SelectItem key={u.id} value={u.fullName} className="text-xs font-bold uppercase">{u.fullName}</SelectItem>
+                    {assignmentOptions.map(option => (
+                      <SelectItem key={option.id} value={option.id} className="text-xs font-bold uppercase">{option.label}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>

@@ -47,6 +47,7 @@ import {
 } from "@/firebase"
 import { collection, query, orderBy, doc, writeBatch, type WriteBatch } from "firebase/firestore"
 import { cn } from "@/lib/utils"
+import { buildAssigneeFilterGroups, buildAssignmentOptions, matchesAssigneeReference } from "@/lib/assignees"
 import { ProcessDetailsDrawer } from "@/components/processes/process-details-drawer"
 import { CreateProcessModal } from "@/components/processes/create-process-modal"
 import { format, parseISO, addMonths, subMonths, startOfMonth, isValid } from "date-fns"
@@ -180,6 +181,11 @@ export default function ProcessosPage() {
 
   const usersQuery = useMemoFirebase(() => collection(firestore, "users"), [firestore])
   const { data: team = [] } = useCollection(usersQuery)
+  const assignmentOptions = useMemo(() => buildAssignmentOptions(team), [team])
+  const assigneeFilterGroups = useMemo(() => buildAssigneeFilterGroups(
+    team,
+    (rawProcesses || []).flatMap((process: any) => [process.responsavelId, process.auxiliarId])
+  ), [team, rawProcesses])
 
   const getSelectedProcesses = () => {
     if (selectedIds.length === 0) return []
@@ -221,6 +227,13 @@ export default function ProcessosPage() {
 
   const handleBatchAssign = async () => {
     if (!batchAssignee) return
+    const assigneeName = batchAssignee === "Geral"
+      ? "Geral"
+      : assignmentOptions.find(option => option.id === batchAssignee)?.name
+    if (!assigneeName) {
+      toast({ title: "Responsável indisponível", description: "Selecione um funcionário ativo.", variant: "destructive" })
+      return
+    }
     const selected = getSelectedProcesses()
     if (!selected || selected.length === 0) return
     setIsBatchUpdating(true);
@@ -229,11 +242,11 @@ export default function ProcessosPage() {
       const occurredAt = new Date().toISOString()
       selected.forEach(process => {
         batch.update(doc(firestore, "processes", process.id), {
-          responsavelId: batchAssignee,
+          responsavelId: assigneeName,
           atualizadoEm: occurredAt,
           atualizadoPor: userData?.fullName || userData?.email || "Usuário não identificado"
         })
-        addAuditEntry(batch, process, "RESPONSAVEL_ALTERADO", process.responsavelId, batchAssignee, occurredAt)
+        addAuditEntry(batch, process, "RESPONSAVEL_ALTERADO", process.responsavelId, assigneeName, occurredAt)
       })
       await batch.commit()
       toast({ title: "Responsáveis atualizados", description: `${selected.length} processos foram alterados e auditados.` });
@@ -326,7 +339,10 @@ export default function ProcessosPage() {
         if (!hasAccess) return false
       }
 
-      const matchesAssignee = filtroResponsavel === "todas" ? true : (p.responsavelId === filtroResponsavel || p.auxiliarId === filtroResponsavel)
+      const matchesAssignee = filtroResponsavel === "todas" ? true : (
+        matchesAssigneeReference(p.responsavelId, filtroResponsavel)
+        || matchesAssigneeReference(p.auxiliarId, filtroResponsavel)
+      )
       const matchesDept = filtroDepartamento === "todos" || 
         (p.departamento && String(p.departamento).toLowerCase().trim().includes(filtroDepartamento.toLowerCase().trim()))
       const matchesStatus = filtroStatus === "todos" ? true : p.situacao === filtroStatus
@@ -341,17 +357,6 @@ export default function ProcessosPage() {
       return matchesAssignee && matchesDept && matchesStatus && matchesCardStatus
     })
   }, [rawProcesses, userData, selectedCompetence, searchTerm, clients, filtroResponsavel, filtroDepartamento, filtroStatus, activeStatusCard])
-
-  const uniqueAssignees = useMemo(() => {
-    const list = new Set<string>()
-    ;(rawProcesses || []).forEach(p => {
-      if (p.responsavelId && p.responsavelId !== "Geral") list.add(p.responsavelId)
-      if (p.auxiliarId && p.auxiliarId !== "Nenhum") list.add(p.auxiliarId)
-    })
-    return Array.from(list)
-      .map(id => ({ id: String(id), name: String(id) }))
-      .sort((a, b) => a.name.localeCompare(b.name))
-  }, [rawProcesses])
 
   const uniqueDepartments = [
     "PESSOAL",
@@ -481,7 +486,7 @@ export default function ProcessosPage() {
         >
           Todos
         </Button>
-        {uniqueAssignees.map(assignee => (
+        {assigneeFilterGroups.active.map(assignee => (
           <Button 
             key={assignee.id}
             variant="outline"
@@ -493,10 +498,30 @@ export default function ProcessosPage() {
                 : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-slate-600"
             )}
           >
-            {assignee.name}
+            {assignee.label}
           </Button>
         ))}
       </div>
+      {assigneeFilterGroups.historical.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 pb-4">
+          <span className="text-xs font-medium text-slate-400">Responsáveis históricos:</span>
+          {assigneeFilterGroups.historical.map(assignee => (
+            <Button
+              key={assignee.id}
+              variant="outline"
+              onClick={() => setFiltroResponsavel(assignee.id)}
+              className={cn(
+                "h-8 text-xs font-medium rounded-full transition-all border shadow-none",
+                filtroResponsavel === assignee.id
+                  ? "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-50 hover:text-amber-700"
+                  : "bg-white text-slate-500 border-dashed border-slate-200 hover:bg-slate-50 hover:text-slate-600"
+              )}
+            >
+              {assignee.label}
+            </Button>
+          ))}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-4 mb-4">
         <span className="text-xs font-medium text-slate-400">Filtrar por Departamento:</span>
@@ -924,8 +949,8 @@ export default function ProcessosPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="Geral" className="text-xs font-medium">Geral</SelectItem>
-                {team?.map((u: any) => (
-                  <SelectItem key={u.id} value={u.fullName} className="text-xs font-medium">{u.fullName}</SelectItem>
+                {assignmentOptions.map(option => (
+                  <SelectItem key={option.id} value={option.id} className="text-xs font-medium">{option.label}</SelectItem>
                 ))}
               </SelectContent>
             </Select>

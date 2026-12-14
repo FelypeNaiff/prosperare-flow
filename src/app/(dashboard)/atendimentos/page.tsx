@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { 
   Plus, 
   Search, 
@@ -58,6 +58,7 @@ import { ClientCombobox } from "@/components/shared/client-combobox"
 import { TemplateSearchSelect } from "@/components/atendimentos/template-search-select"
 import { TicketDetailsDrawer } from "@/components/atendimentos/ticket-details-drawer"
 import { buildTaskAssignmentNotificationKey } from "@/lib/notifications"
+import { buildAssigneeFilterGroups, buildAssignmentOptions, matchesAssigneeReference } from "@/lib/assignees"
 import {
   Table,
   TableBody,
@@ -107,6 +108,7 @@ export default function AtendimentosPage() {
     [firestore, userLoaded]
   )
   const { data: team = [] } = useCollection(usersQuery)
+  const assignmentOptions = useMemo(() => buildAssignmentOptions(team), [team])
 
   const templatesQuery = useMemoFirebase(() => 
     userLoaded ? collection(firestore, "processoModelos") : null, 
@@ -278,7 +280,7 @@ export default function AtendimentosPage() {
       t.title?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       t.responsibleName?.toLowerCase().includes(searchTerm.toLowerCase())
       
-    const matchesResponsible = filtroResponsavel === "todas" ? true : t.responsibleId === filtroResponsavel
+    const matchesResponsible = filtroResponsavel === "todas" ? true : matchesAssigneeReference(t.responsibleId, filtroResponsavel)
     
     const todayStr = new Date().getFullYear() + '-' + String(new Date().getMonth() + 1).padStart(2, '0') + '-' + String(new Date().getDate()).padStart(2, '0')
     let matchesPrazo = true
@@ -314,13 +316,10 @@ export default function AtendimentosPage() {
     return 0
   })
 
-  const uniqueAssignees = Array.from(new Set(visibleTickets.map((t: any) => t.responsibleId)))
-    .map(id => {
-      const ticket = visibleTickets.find((t: any) => t.responsibleId === id)
-      return { id, name: ticket?.responsibleName }
-    })
-    .filter(a => a.id && a.name)
-    .sort((a, b) => a.name!.localeCompare(b.name!))
+  const assigneeFilterGroups = useMemo(() => buildAssigneeFilterGroups(
+    team,
+    visibleTickets.map((ticket: any) => ticket.responsibleId)
+  ), [team, visibleTickets])
 
   const todayStr = new Date().getFullYear() + '-' + String(new Date().getMonth() + 1).padStart(2, '0') + '-' + String(new Date().getDate()).padStart(2, '0')
   const stats = {
@@ -357,7 +356,7 @@ export default function AtendimentosPage() {
           >
             Todas as Demandas
           </Button>
-          {uniqueAssignees.map(assignee => (
+          {assigneeFilterGroups.active.map(assignee => (
             <Button 
               key={assignee.id}
               variant={filtroResponsavel === assignee.id ? "default" : "outline"}
@@ -367,10 +366,28 @@ export default function AtendimentosPage() {
                 filtroResponsavel === assignee.id ? "bg-blue-50 text-blue-700 hover:bg-blue-100 border-none" : "bg-slate-100 text-slate-600 hover:bg-slate-200 border-none"
               )}
             >
-              {assignee.name}
+              {assignee.label}
             </Button>
           ))}
         </div>
+        {assigneeFilterGroups.historical.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[10px] font-semibold text-[#98A7AA]">Responsáveis históricos:</span>
+            {assigneeFilterGroups.historical.map(assignee => (
+              <Button
+                key={assignee.id}
+                variant={filtroResponsavel === assignee.id ? "default" : "outline"}
+                onClick={() => setFiltroResponsavel(assignee.id)}
+                className={cn(
+                  "h-8 text-xs font-medium rounded-full transition-all border border-dashed shadow-none",
+                  filtroResponsavel === assignee.id ? "bg-amber-50 text-amber-700 hover:bg-amber-100" : "bg-slate-50 text-slate-500 hover:bg-slate-100"
+                )}
+              >
+                {assignee.label}
+              </Button>
+            ))}
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[10px] font-semibold text-[#98A7AA]">Filtrar por Prazo:</span>
           {['Todos', 'Vencidos', 'Vence Hoje', 'No Prazo'].map(p => (
@@ -740,8 +757,8 @@ export default function AtendimentosPage() {
                       <SelectValue placeholder="Selecionar..." />
                     </SelectTrigger>
                     <SelectContent>
-                      {(team || []).map(u => (
-                        <SelectItem key={u.id} value={u.id}>{u.fullName}</SelectItem>
+                      {assignmentOptions.map(option => (
+                        <SelectItem key={option.id} value={option.id}>{option.label}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
