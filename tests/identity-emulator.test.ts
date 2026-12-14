@@ -340,6 +340,86 @@ test("rollback restaura o estado anterior e bloqueia recuperação sobre estado 
   await adminAuth.deleteUser("auth-rollback");
 });
 
+test("migração interrompida pode ser retomada e revertida sem trocar o ID operacional ou históricos", async () => {
+  const authUid = "auth-resumable";
+  const operationalUserId = "employee-resumable";
+  await adminAuth.createUser({ uid: authUid, email: "auth-resumable@example.test", password: "Test-only-123!" });
+  await adminDb.collection("users").doc(operationalUserId).set({
+    status: "ATIVO",
+    profile: "ASSISTENTE",
+    fullName: "FUNCIONÁRIO LEGADO RETOMÁVEL",
+    loginEmail: "auth-resumable@example.test",
+  });
+  await Promise.all([
+    adminDb.collection("processes").doc("process-resumable-history").set({ responsavelId: operationalUserId, clienteId: "company-test" }),
+    adminDb.collection("internalDemands").doc("demand-resumable-history").set({ responsavelId: operationalUserId, criadorId: operationalUserId }),
+  ]);
+  const backup = (await adminDb.collection("users").doc(operationalUserId).get()).data();
+  await adminDb.collection("identityLinkApprovals").doc("approval-resumable-create").set({
+    ...approvalWindow(),
+    status: "APPROVED",
+    action: "CREATE_IDENTITY_LINK",
+    authUid,
+    operationalUserId,
+    approvedByAuthUid: "owner-auth",
+    approvedByOperationalUserId: "owner-operational",
+    approvalReference: "resume-after-checkpoint-emulator",
+  });
+
+  assert.equal((await adminDb.collection("authIdentityLinks").doc(authUid).get()).exists, false);
+  assert.equal((await adminDb.collection("users").doc(operationalUserId).get()).data()?.authUid, undefined);
+  assert.deepEqual((await adminDb.collection("users").doc(operationalUserId).get()).data(), backup);
+
+  const activationInput = {
+    authUid,
+    operationalUserId,
+    executorIdToken: adminExecutorToken,
+    approvalId: "approval-resumable-create",
+    operationId: "link-resumable-001",
+  };
+  assert.equal((await activateIdentityLink(adminDb, adminAuth, activationInput)).status, "CREATED");
+  assert.equal((await activateIdentityLink(adminDb, adminAuth, activationInput)).status, "ALREADY_LINKED");
+  assert.equal((await adminDb.collection("users").doc(operationalUserId).get()).data()?.authUid, authUid);
+  assert.equal((await adminDb.collection("authIdentityLinks").doc(authUid).get()).data()?.operationalUserId, operationalUserId);
+  assert.equal((await adminDb.collection("processes").doc("process-resumable-history").get()).data()?.responsavelId, operationalUserId);
+  assert.equal((await adminDb.collection("internalDemands").doc("demand-resumable-history").get()).data()?.responsavelId, operationalUserId);
+
+  await adminDb.collection("identityLinkApprovals").doc("approval-resumable-rollback").set({
+    ...approvalWindow(),
+    status: "APPROVED",
+    action: "ROLLBACK_IDENTITY_LINK",
+    authUid,
+    operationalUserId,
+    sourceOperationId: "link-resumable-001",
+    approvedByAuthUid: "owner-auth",
+    approvedByOperationalUserId: "owner-operational",
+    approvalReference: "independent-rollback-emulator",
+  });
+  assert.equal((await rollbackIdentityLink(adminDb, adminAuth, {
+    executorIdToken: adminExecutorToken,
+    approvalId: "approval-resumable-rollback",
+    operationId: "link-resumable-001",
+    rollbackOperationId: "rollback-resumable-001",
+  })).status, "ROLLED_BACK");
+  const restoredUser = (await adminDb.collection("users").doc(operationalUserId).get()).data();
+  assert.equal(restoredUser?.authUid, undefined);
+  assert.equal(restoredUser?.fullName, backup?.fullName);
+  assert.equal((await adminDb.collection("authIdentityLinks").doc(authUid).get()).exists, false);
+  assert.equal((await adminDb.collection("processes").doc("process-resumable-history").get()).data()?.responsavelId, operationalUserId);
+  assert.equal((await adminDb.collection("internalDemands").doc("demand-resumable-history").get()).data()?.responsavelId, operationalUserId);
+
+  await Promise.all([
+    adminDb.collection("identityLinkAuditLogs").doc("link-resumable-001").delete(),
+    adminDb.collection("identityLinkAuditLogs").doc("rollback-resumable-001").delete(),
+    adminDb.collection("identityLinkApprovals").doc("approval-resumable-create").delete(),
+    adminDb.collection("identityLinkApprovals").doc("approval-resumable-rollback").delete(),
+    adminDb.collection("processes").doc("process-resumable-history").delete(),
+    adminDb.collection("internalDemands").doc("demand-resumable-history").delete(),
+    adminDb.collection("users").doc(operationalUserId).delete(),
+  ]);
+  await adminAuth.deleteUser(authUid);
+});
+
 test("usuário comum não executa vínculo mesmo com aprovação compatível", async () => {
   const authEmulatorHost = process.env.FIREBASE_AUTH_EMULATOR_HOST || "127.0.0.1:9099";
   const response = await fetch(`http://${authEmulatorHost}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake`, {
