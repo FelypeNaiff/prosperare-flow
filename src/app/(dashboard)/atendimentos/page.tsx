@@ -280,7 +280,7 @@ export default function AtendimentosPage() {
       t.title?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       t.responsibleName?.toLowerCase().includes(searchTerm.toLowerCase())
       
-    const matchesResponsible = filtroResponsavel === "todas" ? true : matchesAssigneeReference(t.responsibleId, filtroResponsavel)
+    const matchesResponsible = filtroResponsavel === "todas" ? true : matchesAssigneeReference(t.responsibleId, filtroResponsavel, team)
     
     const todayStr = new Date().getFullYear() + '-' + String(new Date().getMonth() + 1).padStart(2, '0') + '-' + String(new Date().getDate()).padStart(2, '0')
     let matchesPrazo = true
@@ -318,7 +318,7 @@ export default function AtendimentosPage() {
 
   const assigneeFilterGroups = useMemo(() => buildAssigneeFilterGroups(
     team,
-    visibleTickets.map((ticket: any) => ticket.responsibleId)
+    visibleTickets.map((ticket: any) => ({ id: ticket.responsibleId, name: ticket.responsibleName }))
   ), [team, visibleTickets])
 
   const todayStr = new Date().getFullYear() + '-' + String(new Date().getMonth() + 1).padStart(2, '0') + '-' + String(new Date().getDate()).padStart(2, '0')

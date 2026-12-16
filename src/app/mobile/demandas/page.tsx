@@ -23,6 +23,7 @@ import { toast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
 import { TicketDetailsDrawer } from "@/components/atendimentos/ticket-details-drawer"
 import { buildTaskAssignmentNotificationKey, createAppNotification } from "@/lib/notifications"
+import { buildAssignmentOptions } from "@/lib/assignees"
 
 export default function MobileDemandasPage() {
   const firestore = useFirestore()
@@ -40,6 +41,7 @@ export default function MobileDemandasPage() {
 
   const usersQuery = useMemoFirebase(() => userLoaded ? collection(firestore, "users") : null, [firestore, userLoaded])
   const { data: team = [] } = useCollection(usersQuery)
+  const assignmentOptions = useMemo(() => buildAssignmentOptions(team), [team])
 
   const templatesQuery = useMemoFirebase(() => userLoaded ? collection(firestore, "processoModelos") : null, [firestore, userLoaded])
   const { data: templates = [] } = useCollection(templatesQuery)
@@ -275,8 +277,8 @@ export default function MobileDemandasPage() {
                       <SelectValue placeholder="Delegar para..." />
                     </SelectTrigger>
                     <SelectContent className="max-h-[300px]">
-                      {(team || []).map(u => (
-                        <SelectItem key={u.id} value={u.id} className="text-xs py-3">{u.fullName}</SelectItem>
+                      {assignmentOptions.map(option => (
+                        <SelectItem key={option.id} value={option.id} className="text-xs py-3">{option.label}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>

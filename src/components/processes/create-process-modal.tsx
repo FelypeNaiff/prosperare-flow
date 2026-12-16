@@ -26,7 +26,7 @@ import { Layers, Building2, Calendar, Save, Loader2, User } from "lucide-react"
 import { format, parse, addMonths, lastDayOfMonth, setDate } from "date-fns"
 import { MultiClientSearchSelect } from "@/components/clients/multi-client-search-select"
 import { getProcessDocumentId } from "@/lib/process-generation"
-import { buildAssignmentOptions } from "@/lib/assignees"
+import { buildAssignmentOptions, resolveAssignableReference } from "@/lib/assignees"
 
 const getCompetenceKey = (value: any) => {
   if (!value) return ""
@@ -160,9 +160,11 @@ export function CreateProcessModal({ open, onOpenChange }: { open: boolean, onOp
         }
 
         processEntries.forEach(({ client, duplicateKey, processRef }) => {
-          const finalResponsible = formData.responsavelId === "Padrao"
-            ? (model.responsavelPadraoId !== "Geral" ? model.responsavelPadraoId : (client.accountingContactUserId || "Geral"))
-            : selectedAssignee!.name
+          const requestedResponsible = formData.responsavelId === "Padrao"
+            ? (model.responsavelPadraoId && model.responsavelPadraoId !== "Geral" ? model.responsavelPadraoId : (client.accountingContactUserId || "Geral"))
+            : selectedAssignee!.id
+          const finalResponsible = resolveAssignableReference(requestedResponsible, team)
+          if (!finalResponsible) throw new Error("O responsável padrão não corresponde a um funcionário ativo e canônico.")
 
           transaction.set(processRef, {
             id: processRef.id,

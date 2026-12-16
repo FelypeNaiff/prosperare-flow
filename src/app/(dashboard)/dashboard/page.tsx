@@ -24,6 +24,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { parseISO, isBefore, differenceInDays, startOfMonth, endOfMonth, isWithinInterval, subMonths, format } from "date-fns"
 import { ptBR } from "date-fns/locale"
 import { ResponsiveContainer, ComposedChart, CartesianGrid, XAxis, YAxis, Tooltip, Legend, Bar, Line } from "recharts"
+import { assigneeDisplayName } from "@/lib/assignees"
 export default function DashboardPage() {
   const firestore = useFirestore()
   const { userLoaded } = useUser()
@@ -40,6 +41,12 @@ export default function DashboardPage() {
     [firestore, userLoaded]
   )
   const { data: processes } = useCollection(processesQuery)
+
+  const usersQuery = useMemoFirebase(() =>
+    userLoaded ? collection(firestore, "users") : null,
+    [firestore, userLoaded]
+  )
+  const { data: team = [] } = useCollection(usersQuery)
 
   const receivablesQuery = useMemoFirebase(() => 
     userLoaded ? collection(firestore, "receivables") : null, 
@@ -341,7 +348,7 @@ export default function DashboardPage() {
                            </span>
                          </div>
                          <h4 className="text-xs font-black text-[#2C4156] uppercase tracking-tight leading-none mb-1 line-clamp-1">{process.nomeProcesso || 'Processo'}</h4>
-                         <p className="text-[10px] font-bold text-[#98A7AA] truncate">Cliente ID: {process.clienteId?.slice(0,8)} | Resp: {process.responsavelId}</p>
+                         <p className="text-[10px] font-bold text-[#98A7AA] truncate">Cliente ID: {process.clienteId?.slice(0,8)} | Resp: {assigneeDisplayName(process.responsavelId, team)}</p>
                        </div>
                     </div>
                  )) : (

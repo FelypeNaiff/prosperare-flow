@@ -47,7 +47,7 @@ import {
 } from "@/firebase"
 import { collection, query, orderBy, doc, writeBatch, type WriteBatch } from "firebase/firestore"
 import { cn } from "@/lib/utils"
-import { buildAssigneeFilterGroups, buildAssignmentOptions, matchesAssigneeReference } from "@/lib/assignees"
+import { assigneeDisplayName, buildAssignmentOptions, matchesProcessAssignee } from "@/lib/assignees"
 import { ProcessDetailsDrawer } from "@/components/processes/process-details-drawer"
 import { CreateProcessModal } from "@/components/processes/create-process-modal"
 import { format, parseISO, addMonths, subMonths, startOfMonth, isValid } from "date-fns"
@@ -142,7 +142,8 @@ const BATCH_SELECTION_LIMIT = 250
 
 export default function ProcessosPage() {
   const firestore = useFirestore()
-  const { userData, userLoaded } = useUser()
+  const { userData, selectedUser, userLoaded } = useUser()
+  const operationalUser = selectedUser || userData
   const [searchTerm, setSearchTerm] = useState("")
   const [selectedCompetence, setSelectedCompetence] = useState<Date>(startOfMonth(new Date()))
   const [selectedProcess, setSelectedProcess] = useState<any>(null)
@@ -182,10 +183,6 @@ export default function ProcessosPage() {
   const usersQuery = useMemoFirebase(() => collection(firestore, "users"), [firestore])
   const { data: team = [] } = useCollection(usersQuery)
   const assignmentOptions = useMemo(() => buildAssignmentOptions(team), [team])
-  const assigneeFilterGroups = useMemo(() => buildAssigneeFilterGroups(
-    team,
-    (rawProcesses || []).flatMap((process: any) => [process.responsavelId, process.auxiliarId])
-  ), [team, rawProcesses])
 
   const getSelectedProcesses = () => {
     if (selectedIds.length === 0) return []
@@ -219,18 +216,18 @@ export default function ProcessosPage() {
       action,
       previousValue: previousValue ?? null,
       newValue: newValue ?? null,
-      actorId: userData?.id || userData?.uid || null,
-      actorName: userData?.fullName || userData?.email || "Usuário não identificado",
+      actorId: operationalUser?.id || operationalUser?.uid || null,
+      actorName: operationalUser?.fullName || operationalUser?.email || "Usuário não identificado",
       occurredAt
     })
   }
 
   const handleBatchAssign = async () => {
     if (!batchAssignee) return
-    const assigneeName = batchAssignee === "Geral"
+    const assigneeId = batchAssignee === "Geral"
       ? "Geral"
-      : assignmentOptions.find(option => option.id === batchAssignee)?.name
-    if (!assigneeName) {
+      : assignmentOptions.find(option => option.id === batchAssignee)?.id
+    if (!assigneeId) {
       toast({ title: "Responsável indisponível", description: "Selecione um funcionário ativo.", variant: "destructive" })
       return
     }
@@ -242,11 +239,11 @@ export default function ProcessosPage() {
       const occurredAt = new Date().toISOString()
       selected.forEach(process => {
         batch.update(doc(firestore, "processes", process.id), {
-          responsavelId: assigneeName,
+          responsavelId: assigneeId,
           atualizadoEm: occurredAt,
-          atualizadoPor: userData?.fullName || userData?.email || "Usuário não identificado"
+          atualizadoPor: operationalUser?.fullName || operationalUser?.email || "Usuário não identificado"
         })
-        addAuditEntry(batch, process, "RESPONSAVEL_ALTERADO", process.responsavelId, assigneeName, occurredAt)
+        addAuditEntry(batch, process, "RESPONSAVEL_ALTERADO", process.responsavelId, assigneeId, occurredAt)
       })
       await batch.commit()
       toast({ title: "Responsáveis atualizados", description: `${selected.length} processos foram alterados e auditados.` });
@@ -273,7 +270,7 @@ export default function ProcessosPage() {
         batch.update(doc(firestore, "processes", process.id), {
           situacao: batchStatusValue,
           atualizadoEm: occurredAt,
-          atualizadoPor: userData?.fullName || userData?.email || "Usuário não identificado",
+          atualizadoPor: operationalUser?.fullName || operationalUser?.email || "Usuário não identificado",
           ...(batchStatusValue === "concluido" ? { concluidoEm: occurredAt } : {})
         })
         addAuditEntry(batch, process, "STATUS_ALTERADO", process.situacao, batchStatusValue, occurredAt)
@@ -315,7 +312,7 @@ export default function ProcessosPage() {
   }
 
   const filteredProcesses = useMemo(() => {
-    if (!rawProcesses || !userData) return []
+    if (!rawProcesses || !operationalUser) return []
     
     const competenceKey = format(selectedCompetence, "yyyy-MM")
 
@@ -334,15 +331,12 @@ export default function ProcessosPage() {
 
       if (!matchesSearch) return false
 
-      if (userData.profile !== 'ADMINISTRADOR' && userData.profile !== 'SÓCIO') {
-        const hasAccess = p.responsavelId === userData.fullName || p.responsavelId === userData.id || p.auxiliarId === userData.fullName || p.auxiliarId === userData.id || p.responsavelId === "Geral"
+      if (operationalUser.profile !== 'ADMINISTRADOR' && operationalUser.profile !== 'SÓCIO') {
+        const hasAccess = p.responsavelId === operationalUser.fullName || p.responsavelId === operationalUser.id || p.auxiliarId === operationalUser.fullName || p.auxiliarId === operationalUser.id || p.responsavelId === "Geral"
         if (!hasAccess) return false
       }
 
-      const matchesAssignee = filtroResponsavel === "todas" ? true : (
-        matchesAssigneeReference(p.responsavelId, filtroResponsavel)
-        || matchesAssigneeReference(p.auxiliarId, filtroResponsavel)
-      )
+      const matchesAssignee = matchesProcessAssignee(p, filtroResponsavel, team)
       const matchesDept = filtroDepartamento === "todos" || 
         (p.departamento && String(p.departamento).toLowerCase().trim().includes(filtroDepartamento.toLowerCase().trim()))
       const matchesStatus = filtroStatus === "todos" ? true : p.situacao === filtroStatus
@@ -356,7 +350,7 @@ export default function ProcessosPage() {
 
       return matchesAssignee && matchesDept && matchesStatus && matchesCardStatus
     })
-  }, [rawProcesses, userData, selectedCompetence, searchTerm, clients, filtroResponsavel, filtroDepartamento, filtroStatus, activeStatusCard])
+  }, [rawProcesses, operationalUser, selectedCompetence, searchTerm, clients, filtroResponsavel, filtroDepartamento, filtroStatus, activeStatusCard, team])
 
   const uniqueDepartments = [
     "PESSOAL",
@@ -385,8 +379,8 @@ export default function ProcessosPage() {
       groups[key].clientsCount++
       groups[key].processesCount++
       if (p.departamento) groups[key].departments.add(p.departamento)
-      if (p.responsavelId && p.responsavelId !== "Geral") groups[key].responsibles.add(p.responsavelId)
-      if (p.auxiliarId && p.auxiliarId !== "Nenhum") groups[key].responsibles.add(p.auxiliarId)
+      if (p.responsavelId && p.responsavelId !== "Geral") groups[key].responsibles.add(assigneeDisplayName(p.responsavelId, team))
+      if (p.auxiliarId && p.auxiliarId !== "Nenhum") groups[key].responsibles.add(assigneeDisplayName(p.auxiliarId, team))
     })
 
     return Object.values(groups).sort((a: any, b: any) => {
@@ -486,7 +480,7 @@ export default function ProcessosPage() {
         >
           Todos
         </Button>
-        {assigneeFilterGroups.active.map(assignee => (
+        {assignmentOptions.map(assignee => (
           <Button 
             key={assignee.id}
             variant="outline"
@@ -502,26 +496,6 @@ export default function ProcessosPage() {
           </Button>
         ))}
       </div>
-      {assigneeFilterGroups.historical.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 pb-4">
-          <span className="text-xs font-medium text-slate-400">Responsáveis históricos:</span>
-          {assigneeFilterGroups.historical.map(assignee => (
-            <Button
-              key={assignee.id}
-              variant="outline"
-              onClick={() => setFiltroResponsavel(assignee.id)}
-              className={cn(
-                "h-8 text-xs font-medium rounded-full transition-all border shadow-none",
-                filtroResponsavel === assignee.id
-                  ? "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-50 hover:text-amber-700"
-                  : "bg-white text-slate-500 border-dashed border-slate-200 hover:bg-slate-50 hover:text-slate-600"
-              )}
-            >
-              {assignee.label}
-            </Button>
-          ))}
-        </div>
-      )}
 
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-4 mb-4">
         <span className="text-xs font-medium text-slate-400">Filtrar por Departamento:</span>
@@ -868,16 +842,16 @@ export default function ProcessosPage() {
                                       <TableCell className="py-3">
                                         <div className="flex items-center -space-x-2">
                                           {p.responsavelId && p.responsavelId !== "Geral" && (
-                                            <Avatar className="h-6 w-6 border-2 border-white relative z-10" title={`Responsável: ${p.responsavelId}`}>
+                                            <Avatar className="h-6 w-6 border-2 border-white relative z-10" title={`Responsável: ${assigneeDisplayName(p.responsavelId, team)}`}>
                                               <AvatarFallback className="bg-slate-100 text-slate-600 text-[9px] font-medium uppercase">
-                                                {String(p.responsavelId).charAt(0)}
+                                                {assigneeDisplayName(p.responsavelId, team).charAt(0)}
                                               </AvatarFallback>
                                             </Avatar>
                                           )}
                                           {p.auxiliarId && p.auxiliarId !== "Nenhum" && (
-                                            <Avatar className="h-5 w-5 border-2 border-white relative z-0 opacity-90 grayscale-[20%]" title={`Auxiliar: ${p.auxiliarId}`}>
+                                            <Avatar className="h-5 w-5 border-2 border-white relative z-0 opacity-90 grayscale-[20%]" title={`Auxiliar: ${assigneeDisplayName(p.auxiliarId, team)}`}>
                                               <AvatarFallback className="bg-slate-50 text-slate-500 text-[8px] font-medium uppercase">
-                                                {String(p.auxiliarId).charAt(0)}
+                                                {assigneeDisplayName(p.auxiliarId, team).charAt(0)}
                                               </AvatarFallback>
                                             </Avatar>
                                           )}

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useMemo } from "react"
 import { 
   Sheet, 
   SheetContent, 
@@ -49,6 +49,7 @@ import { Label } from "@/components/ui/label"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/hooks/use-toast"
+import { assigneeSelectionValue, buildAssignmentOptions, historicalSelectionOption } from "@/lib/assignees"
 
 const toDateInputValue = (value?: string) => {
   if (!value) return ""
@@ -71,6 +72,9 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
   
   const usersQuery = useMemoFirebase(() => collection(firestore, "users"), [firestore])
   const { data: team = [] } = useCollection(usersQuery)
+  const assignmentOptions = useMemo(() => buildAssignmentOptions(team), [team])
+  const currentResponsibleHistory = historicalSelectionOption(localProcess?.responsavelId, team)
+  const currentAssistantHistory = historicalSelectionOption(localProcess?.auxiliarId, team)
 
   useEffect(() => {
     if (process) {
@@ -128,7 +132,7 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
     addAuditEntry(batch, `CAMPO_${field.toUpperCase()}_ALTERADO`, previousValue, value, occurredAt)
 
     if (field === 'responsavelId' || field === 'auxiliarId') {
-      const selectedUser = team?.find(u => u.fullName === value)
+      const selectedUser = team?.find(u => u.id === value)
       if (selectedUser?.id) {
         addNotification(
           batch,
@@ -351,15 +355,16 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
                   </div>
                   <div className="flex flex-col flex-1">
                     <span className="text-[8px] font-black text-[#98A7AA] uppercase leading-none mb-1">Responsável</span>
-                    <Select value={localProcess.responsavelId} disabled={isSaving} onValueChange={(v) => handleUpdate('responsavelId', v)}>
+                    <Select value={assigneeSelectionValue(localProcess.responsavelId, team)} disabled={isSaving} onValueChange={(v) => handleUpdate('responsavelId', v)}>
                       <SelectTrigger className="h-5 border-none p-0 text-[10px] font-bold text-[#2C4156] shadow-none focus:ring-0">
                         <SelectValue placeholder="Escolher..." />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="Geral" className="text-[10px] font-bold">GERAL</SelectItem>
-                        {team?.map(u => (
-                          <SelectItem key={u.id} value={u.fullName} className="text-[10px] font-bold uppercase">{u.fullName}</SelectItem>
+                        {assignmentOptions.map(option => (
+                          <SelectItem key={option.id} value={option.id} className="text-[10px] font-bold uppercase">{option.label}</SelectItem>
                         ))}
+                        {currentResponsibleHistory && <SelectItem value={currentResponsibleHistory.id} disabled className="text-[10px] font-bold uppercase">{currentResponsibleHistory.label}</SelectItem>}
                       </SelectContent>
                     </Select>
                   </div>
@@ -371,15 +376,16 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
                   </div>
                   <div className="flex flex-col flex-1">
                     <span className="text-[8px] font-black text-[#98A7AA] uppercase leading-none mb-1">Auxiliar</span>
-                    <Select value={localProcess.auxiliarId || "Nenhum"} disabled={isSaving} onValueChange={(v) => handleUpdate('auxiliarId', v)}>
+                    <Select value={assigneeSelectionValue(localProcess.auxiliarId || "Nenhum", team)} disabled={isSaving} onValueChange={(v) => handleUpdate('auxiliarId', v)}>
                       <SelectTrigger className="h-5 border-none p-0 text-[10px] font-bold text-[#2C4156] shadow-none focus:ring-0">
                         <SelectValue placeholder="Escolher..." />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="Nenhum" className="text-[10px] font-bold">NENHUM</SelectItem>
-                        {team?.map(u => (
-                          <SelectItem key={u.id} value={u.fullName} className="text-[10px] font-bold uppercase">{u.fullName}</SelectItem>
+                        {assignmentOptions.map(option => (
+                          <SelectItem key={option.id} value={option.id} className="text-[10px] font-bold uppercase">{option.label}</SelectItem>
                         ))}
+                        {currentAssistantHistory && <SelectItem value={currentAssistantHistory.id} disabled className="text-[10px] font-bold uppercase">{currentAssistantHistory.label}</SelectItem>}
                       </SelectContent>
                     </Select>
                   </div>

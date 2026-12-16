@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useMemo } from "react"
 import { 
   Sheet, 
   SheetContent, 
@@ -45,6 +45,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { assigneeSelectionValue, buildAssignmentOptions, historicalSelectionOption } from "@/lib/assignees"
 
 export function TicketDetailsDrawer({ open, onOpenChange, ticket, clients, team, templates }: any) {
   const firestore = useFirestore()
@@ -64,6 +65,8 @@ export function TicketDetailsDrawer({ open, onOpenChange, ticket, clients, team,
   const [showMentions, setShowMentions] = useState(false)
   const [mentionSearch, setMentionSearch] = useState("")
   const [mentionStart, setMentionStart] = useState(-1)
+  const assignmentOptions = useMemo(() => buildAssignmentOptions(team), [team])
+  const currentResponsibleHistory = historicalSelectionOption(localData.responsibleId, team)
 
   const commentsQuery = useMemoFirebase(() => 
     ticket?.id ? query(collection(firestore, "tasks", ticket.id, "comments"), orderBy("createdAt", "asc")) : null, 
@@ -332,14 +335,15 @@ export function TicketDetailsDrawer({ open, onOpenChange, ticket, clients, team,
 
                 <div className="space-y-1.5">
                   <Label className="text-[10px] font-black text-[#98A7AA] uppercase tracking-wider">Responsável</Label>
-                  <Select value={localData.responsibleId} onValueChange={(v) => setLocalData(prev => ({ ...prev, responsibleId: v }))}>
+                  <Select value={assigneeSelectionValue(localData.responsibleId, team)} onValueChange={(v) => setLocalData(prev => ({ ...prev, responsibleId: v }))}>
                     <SelectTrigger className="border-[#D2D7DB] font-bold text-[#2C4156] text-xs">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {(team || []).map((t: any) => (
-                        <SelectItem key={t.id} value={t.id} className="text-xs uppercase">{t.fullName}</SelectItem>
+                      {assignmentOptions.map(option => (
+                        <SelectItem key={option.id} value={option.id} className="text-xs uppercase">{option.label}</SelectItem>
                       ))}
+                      {currentResponsibleHistory && <SelectItem value={currentResponsibleHistory.id} disabled className="text-xs uppercase">{currentResponsibleHistory.label}</SelectItem>}
                     </SelectContent>
                   </Select>
                 </div>
