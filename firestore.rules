@@ -44,6 +44,15 @@ service cloud.firestore {
     match /fiscalArtifacts/{document=**} { allow read, write: if false; }
     match /fiscalWebhookEvents/{document=**} { allow read, write: if false; }
 
+    // Central de Agentes: toda leitura e escrita passa pelas rotas server-side,
+    // que validam identidade administrativa e auditam a operação.
+    match /automationAgents/{document=**} { allow read, write: if false; }
+    match /automationSkills/{document=**} { allow read, write: if false; }
+    match /automations/{document=**} { allow read, write: if false; }
+    match /automationExecutions/{document=**} { allow read, write: if false; }
+    match /automationApprovals/{document=**} { allow read, write: if false; }
+    match /automationAuditLogs/{document=**} { allow read, write: if false; }
+
     // Compatibilidade temporária: as coleções operacionais serão segmentadas
     // por perfil e empresa nas próximas etapas. Users e accessProfiles ficam
     // fora deste fallback para que as regras específicas acima prevaleçam.
@@ -51,7 +60,11 @@ service cloud.firestore {
       allow read, write: if isSignedIn()
         && topLevelCollection != 'users'
         && topLevelCollection != 'accessProfiles'
-        && !(topLevelCollection in ['fiscalCompanyConfigs', 'fiscalDocuments', 'fiscalArtifacts', 'fiscalWebhookEvents']);
+        && !(topLevelCollection in [
+          'fiscalCompanyConfigs', 'fiscalDocuments', 'fiscalArtifacts', 'fiscalWebhookEvents',
+          'automationAgents', 'automationSkills', 'automations', 'automationExecutions',
+          'automationApprovals', 'automationAuditLogs'
+        ]);
     }
   }
 }

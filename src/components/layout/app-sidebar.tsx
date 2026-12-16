@@ -39,7 +39,8 @@ import {
   UsersRound,
   ShieldCheck,
   Landmark,
-  Scale
+  Scale,
+  Bot
 } from "lucide-react"
 
 import {
@@ -157,6 +158,15 @@ const menuItems = [
     ]
   },
   {
+    title: "Agentes e Automações",
+    url: "/automacoes",
+    icon: Bot,
+    profiles: ["ADMINISTRADOR", "SÓCIO"],
+    subItems: [
+      { title: "Central de Automações", url: "/automacoes", icon: Bot },
+    ]
+  },
+  {
     title: "Cadastros",
     url: "/cadastros",
     icon: ClipboardList,
@@ -217,6 +227,7 @@ export function AppSidebar() {
       else if (item.title === "Financeiro") permKey = "financeiro"
       else if (item.title === "Fiscal") permKey = "fiscal"
       else if (item.title === "Gestão de Equipe") permKey = "equipe"
+      else if (item.title === "Agentes e Automações") permKey = "configuracoes"
       else if (item.title === "Cadastros") permKey = "cadastros"
       else if (item.title === "Configurações") permKey = "configuracoes"
 
@@ -239,6 +250,10 @@ export function AppSidebar() {
       }
       
       if (item.title === "Gestão de Equipe") {
+        return profile === "ADMINISTRADOR" || profile === "SÓCIO";
+      }
+
+      if (item.title === "Agentes e Automações") {
         return profile === "ADMINISTRADOR" || profile === "SÓCIO";
       }
       

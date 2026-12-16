@@ -1,0 +1,239 @@
+"use client"
+
+import { useCallback, useEffect, useState } from "react"
+import {
+  Bot,
+  BrainCircuit,
+  CalendarClock,
+  CheckCircle2,
+  CircleOff,
+  Clock3,
+  FileClock,
+  Loader2,
+  Play,
+  Plus,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Wrench,
+  XCircle,
+} from "lucide-react"
+import { useUser } from "@/firebase"
+import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { KpiCard } from "@/components/dashboard/kpi-card"
+import { toast } from "@/hooks/use-toast"
+
+type CentralData = {
+  overview: Record<string, number>
+  agents: any[]
+  skills: any[]
+  automations: any[]
+  executions: any[]
+  approvals: any[]
+  providers: any[]
+  adapters: any[]
+}
+
+const EMPTY_DATA: CentralData = {
+  overview: {}, agents: [], skills: [], automations: [], executions: [], approvals: [], providers: [], adapters: [],
+}
+
+const statusClass: Record<string, string> = {
+  ATIVA: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  ATIVO: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  CONCLUIDO: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  DISPONIVEL: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  PENDENTE: "bg-amber-50 text-amber-700 border-amber-200",
+  AGUARDANDO_APROVACAO: "bg-amber-50 text-amber-700 border-amber-200",
+  FALHOU: "bg-red-50 text-red-700 border-red-200",
+  BLOQUEADO: "bg-red-50 text-red-700 border-red-200",
+}
+
+function StatusBadge({ value }: { value?: string }) {
+  const status = String(value || "NÃO INFORMADO").toUpperCase()
+  return <Badge variant="outline" className={statusClass[status] || "bg-slate-50 text-slate-600 border-slate-200"}>{status.replaceAll("_", " ")}</Badge>
+}
+
+export default function AutomacoesPage() {
+  const { user, selectedUser } = useUser()
+  const [data, setData] = useState<CentralData>(EMPTY_DATA)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [modal, setModal] = useState<"createAgent" | "createSkill" | "createAutomation" | null>(null)
+  const [form, setForm] = useState({ name: "", description: "", department: "CONTÁBIL", agentId: "", skillId: "", trigger: "MANUAL" })
+  const isAdmin = ["ADMINISTRADOR", "SÓCIO"].includes(String(selectedUser?.profile || "").toUpperCase())
+
+  const request = useCallback(async (init?: RequestInit) => {
+    if (!user) throw new Error("Sessão indisponível.")
+    const token = await user.getIdToken()
+    const response = await fetch("/api/automations", {
+      ...init,
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...(init?.headers || {}) },
+      cache: "no-store",
+    })
+    const body = await response.json()
+    if (!response.ok || !body.ok) throw new Error(body.error || "Operação indisponível.")
+    return body
+  }, [user])
+
+  const load = useCallback(async () => {
+    if (!user || !isAdmin) return
+    setLoading(true)
+    try {
+      const response = await request()
+      setData(response)
+    } catch (error) {
+      toast({ title: "Central indisponível", description: error instanceof Error ? error.message : "Falha desconhecida.", variant: "destructive" })
+    } finally {
+      setLoading(false)
+    }
+  }, [isAdmin, request, user])
+
+  useEffect(() => { void load() }, [load])
+
+  async function submit() {
+    if (!modal) return
+    setSaving(true)
+    try {
+      await request({
+        method: "POST",
+        body: JSON.stringify({
+          action: modal,
+          ...form,
+          companyIds: [],
+          humanApprovalRequired: true,
+        }),
+      })
+      toast({ title: "Cadastro administrativo criado", description: "Permanece inativo até configuração e homologação específicas." })
+      setModal(null)
+      setForm({ name: "", description: "", department: "CONTÁBIL", agentId: "", skillId: "", trigger: "MANUAL" })
+      await load()
+    } catch (error) {
+      toast({ title: "Cadastro não realizado", description: error instanceof Error ? error.message : "Falha desconhecida.", variant: "destructive" })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function runDemo() {
+    setSaving(true)
+    try {
+      await request({ method: "POST", body: JSON.stringify({ action: "runCertificateDemo" }) })
+      toast({ title: "Análise concluída", description: "Relatório interno registrado sem alterar certidões." })
+      await load()
+    } catch (error) {
+      toast({ title: "Execução bloqueada", description: error instanceof Error ? error.message : "Falha desconhecida.", variant: "destructive" })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (!isAdmin) {
+    return (
+      <Card className="max-w-xl mx-auto mt-16 border-red-100">
+        <CardContent className="p-8 text-center space-y-3">
+          <ShieldAlert className="h-10 w-10 text-red-500 mx-auto" />
+          <h1 className="text-xl font-bold text-slate-800">Acesso administrativo obrigatório</h1>
+          <p className="text-sm text-slate-500">A Central de Agentes não carrega dados para perfis não autorizados.</p>
+        </CardContent>
+      </Card>
+    )
+  }
+
+  if (loading) return <div className="h-64 flex items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-blue-600" /></div>
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2 text-blue-600 text-xs font-bold uppercase tracking-wider"><BrainCircuit className="h-4 w-4" /> Infraestrutura administrativa</div>
+          <h1 className="text-3xl font-bold text-slate-800 mt-1">Agentes e Automações</h1>
+          <p className="text-sm text-slate-500 mt-1">Catálogo, aprovações e execuções integrados ao PROSPERARE FLOW.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200">Execuções externas desativadas</Badge>
+          <Button variant="outline" onClick={() => void load()}><RefreshCw className="h-4 w-4 mr-2" />Atualizar</Button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <KpiCard label="Agentes" value={data.overview.agents || 0} icon={Bot} />
+        <KpiCard label="Skills" value={data.overview.skills || 0} icon={Wrench} color="info" />
+        <KpiCard label="Automações ativas" value={data.overview.activeAutomations || 0} icon={CheckCircle2} color="success" />
+        <KpiCard label="Aguardando aprovação" value={data.overview.awaitingApproval || 0} icon={Clock3} color="warning" />
+      </div>
+
+      <Tabs defaultValue="overview" className="space-y-4">
+        <TabsList className="h-auto flex-wrap justify-start bg-white border border-slate-200 p-1">
+          <TabsTrigger value="overview">Visão geral</TabsTrigger>
+          <TabsTrigger value="agents">Agentes</TabsTrigger>
+          <TabsTrigger value="skills">Skills</TabsTrigger>
+          <TabsTrigger value="automations">Automações</TabsTrigger>
+          <TabsTrigger value="executions">Execuções</TabsTrigger>
+          <TabsTrigger value="approvals">Aprovações</TabsTrigger>
+          <TabsTrigger value="integrations">Integrações</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="overview" className="grid lg:grid-cols-2 gap-4">
+          <Card><CardHeader><CardTitle>Controles operacionais</CardTitle><CardDescription>Estado real da infraestrutura nesta fase.</CardDescription></CardHeader><CardContent className="space-y-3">
+            <Control icon={CircleOff} title="Pausa segura" description="Automações externas, serviços pagos e operações fiscais permanecem desativados." />
+            <Control icon={ShieldCheck} title="Aprovação humana" description="Ações sensíveis exigem decisão vinculada à operação no backend." />
+            <Control icon={FileClock} title="Auditoria" description="Cadastros, decisões e execuções registram executor autenticado e data." />
+          </CardContent></Card>
+          <Card><CardHeader><CardTitle>Automação demonstrativa</CardTitle><CardDescription>Análise determinística de vencimentos já cadastrados.</CardDescription></CardHeader><CardContent className="space-y-4">
+            <p className="text-sm text-slate-600">Somente leitura das certidões, sem consulta externa, emissão ou alteração de vencimentos.</p>
+            <Button onClick={() => void runDemo()} disabled={saving} variant="outline"><Play className="h-4 w-4 mr-2" />Executar apenas no Emulator</Button>
+            <p className="text-xs text-amber-700">Em produção, a execução permanece bloqueada por política.</p>
+          </CardContent></Card>
+        </TabsContent>
+
+        <TabsContent value="agents"><EntitySection title="Agentes" description="Mecanismos de IA, determinísticos ou externos com menor privilégio." items={data.agents} empty="Nenhum agente configurado." onAdd={() => setModal("createAgent")} /></TabsContent>
+        <TabsContent value="skills"><EntitySection title="Biblioteca de skills" description="As 12 categorias Autopilot são apenas metadados não configurados." items={data.skills} empty="Nenhuma skill cadastrada." onAdd={() => setModal("createSkill")} /></TabsContent>
+        <TabsContent value="automations"><EntitySection title="Automações" description="Novas automações são sempre criadas desativadas." items={data.automations} empty="Nenhuma automação cadastrada." onAdd={() => setModal("createAutomation")} /></TabsContent>
+        <TabsContent value="executions"><HistorySection items={data.executions} /></TabsContent>
+        <TabsContent value="approvals"><EntitySection title="Central de aprovações" description="Decisões são validadas e auditadas no backend." items={data.approvals} empty="Nenhuma aprovação pendente." /></TabsContent>
+        <TabsContent value="integrations" className="grid lg:grid-cols-2 gap-4">
+          <Card><CardHeader><CardTitle>Provedores</CardTitle><CardDescription>Nenhuma chamada real ou paga está habilitada.</CardDescription></CardHeader><CardContent className="space-y-2">{data.providers.map((item) => <Row key={item.id} title={item.name} status={item.status} />)}</CardContent></Card>
+          <Card><CardHeader><CardTitle>Adaptadores</CardTitle><CardDescription>Contratos preparados; conexões externas indisponíveis.</CardDescription></CardHeader><CardContent className="space-y-2">{data.adapters.map((item) => <Row key={item.name} title={item.name} status={item.status} />)}</CardContent></Card>
+        </TabsContent>
+      </Tabs>
+
+      <Dialog open={!!modal} onOpenChange={(open) => !open && setModal(null)}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Novo cadastro administrativo</DialogTitle><DialogDescription>O item será criado inativo e sem credenciais ou execução externa.</DialogDescription></DialogHeader>
+          <div className="space-y-4 py-2">
+            <div><Label>Nome</Label><Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></div>
+            <div><Label>Descrição</Label><Textarea value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></div>
+            <div><Label>Departamento</Label><Select value={form.department} onValueChange={(department) => setForm({ ...form, department })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="CONTÁBIL">Contábil</SelectItem><SelectItem value="FISCAL">Fiscal</SelectItem><SelectItem value="DEPARTAMENTO PESSOAL">Departamento Pessoal</SelectItem><SelectItem value="ADMINISTRATIVO">Administrativo</SelectItem></SelectContent></Select></div>
+            {modal === "createAutomation" && <><div><Label>Agente</Label><Select value={form.agentId} onValueChange={(agentId) => setForm({ ...form, agentId })}><SelectTrigger><SelectValue placeholder="Selecione" /></SelectTrigger><SelectContent>{data.agents.map((agent) => <SelectItem key={agent.id} value={agent.id}>{agent.name}</SelectItem>)}</SelectContent></Select></div><div><Label>Skill</Label><Select value={form.skillId} onValueChange={(skillId) => setForm({ ...form, skillId })}><SelectTrigger><SelectValue placeholder="Selecione" /></SelectTrigger><SelectContent>{data.skills.map((skill) => <SelectItem key={skill.id} value={skill.id}>{skill.name}</SelectItem>)}</SelectContent></Select></div></>}
+          </div>
+          <DialogFooter><Button variant="outline" onClick={() => setModal(null)}>Cancelar</Button><Button onClick={() => void submit()} disabled={saving || !form.name || !form.description}>{saving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}Salvar inativo</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
+function Control({ icon: Icon, title, description }: any) {
+  return <div className="flex gap-3 rounded-xl border border-slate-100 p-3"><Icon className="h-5 w-5 text-blue-600 mt-0.5" /><div><p className="text-sm font-semibold text-slate-800">{title}</p><p className="text-xs text-slate-500 mt-0.5">{description}</p></div></div>
+}
+
+function Row({ title, status }: { title: string; status: string }) {
+  return <div className="flex items-center justify-between rounded-lg border border-slate-100 p-3"><span className="text-sm font-medium text-slate-700">{title}</span><StatusBadge value={status} /></div>
+}
+
+function EntitySection({ title, description, items, empty, onAdd }: any) {
+  return <Card><CardHeader className="flex-row items-center justify-between"><div><CardTitle>{title}</CardTitle><CardDescription>{description}</CardDescription></div>{onAdd && <Button onClick={onAdd}><Plus className="h-4 w-4 mr-2" />Adicionar</Button>}</CardHeader><CardContent>{items.length === 0 ? <p className="text-sm text-slate-400 py-10 text-center">{empty}</p> : <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">{items.map((item: any) => <div key={item.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2"><div className="flex items-start justify-between gap-3"><p className="font-semibold text-slate-800">{item.name || item.actionProposed || item.id}</p><StatusBadge value={item.status} /></div><p className="text-xs text-slate-500 line-clamp-3">{item.description || item.justification || "Sem descrição operacional."}</p><p className="text-[10px] uppercase font-bold text-slate-400">{item.department || item.category || "Administrativo"}</p></div>)}</div>}</CardContent></Card>
+}
+
+function HistorySection({ items }: { items: any[] }) {
+  return <Card><CardHeader><CardTitle>Histórico de execuções</CardTitle><CardDescription>Resultados e falhas sem segredos ou credenciais.</CardDescription></CardHeader><CardContent>{items.length === 0 ? <p className="text-sm text-slate-400 py-10 text-center">Nenhuma execução registrada.</p> : <div className="space-y-2">{items.map((item) => <div key={item.id} className="flex flex-col md:flex-row md:items-center justify-between gap-2 rounded-xl border border-slate-100 p-4"><div><p className="font-medium text-slate-800">{item.automationId || "Execução administrativa"}</p><p className="text-xs text-slate-400">{item.id} • tentativa {item.attempts || 1}</p></div><StatusBadge value={item.status} /></div>)}</div>}</CardContent></Card>
+}
