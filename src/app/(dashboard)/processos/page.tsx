@@ -50,6 +50,8 @@ import { cn } from "@/lib/utils"
 import { assigneeDisplayName, buildAssignmentOptions, matchesProcessAssignee } from "@/lib/assignees"
 import { ProcessDetailsDrawer } from "@/components/processes/process-details-drawer"
 import { CreateProcessModal } from "@/components/processes/create-process-modal"
+import { ProcessProgressIndicator } from "@/components/processes/process-progress-indicator"
+import { calculateConsolidatedProgress, calculateProcessProgress } from "@/lib/process-progress"
 import { format, parseISO, addMonths, subMonths, startOfMonth, isValid } from "date-fns"
 import { ptBR } from "date-fns/locale"
 
@@ -672,6 +674,7 @@ export default function ProcessosPage() {
                 <TableHead className="text-slate-500 font-medium text-sm text-center cursor-pointer" onClick={() => handleSort('processesCount')}>
                   <div className="flex items-center justify-center">Nº de Processos <SortIcon columnKey="processesCount" /></div>
                 </TableHead>
+                <TableHead className="text-slate-500 font-medium text-sm">Andamento</TableHead>
                 <TableHead className="text-slate-500 font-medium text-sm">Departamentos</TableHead>
                 <TableHead className="text-slate-500 font-medium text-sm">Responsáveis</TableHead>
                 <TableHead className="w-12"></TableHead>
@@ -680,7 +683,7 @@ export default function ProcessosPage() {
             <TableBody>
               {isLoading ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="h-32 text-center">
+                  <TableCell colSpan={8} className="h-32 text-center">
                     <Loader2 className="h-8 w-8 animate-spin mx-auto text-blue-600" />
                   </TableCell>
                 </TableRow>
@@ -715,6 +718,9 @@ export default function ProcessosPage() {
                       <TableCell className="text-center font-medium text-sm text-slate-500 py-5">{group.clientsCount}</TableCell>
                       <TableCell className="text-center font-medium text-sm text-slate-500 py-5">{group.processesCount}</TableCell>
                       <TableCell className="py-5">
+                        <ProcessProgressIndicator progress={calculateConsolidatedProgress(group.items)} compact />
+                      </TableCell>
+                      <TableCell className="py-5">
                         <div className="flex flex-wrap gap-1">
                           {Array.from(group.departments).map((dept: any) => (
                             <Badge key={dept} variant="outline" className={cn("text-[10px] font-medium px-2 py-0.5 rounded shadow-none border", getDeptBadgeClass(String(dept)))}>
@@ -747,7 +753,7 @@ export default function ProcessosPage() {
                     </TableRow>
                     {openGroups.includes(group.name) && (
                       <TableRow className="bg-slate-50/20 hover:bg-transparent">
-                        <TableCell colSpan={7} className="p-0 border-b border-slate-100">
+                        <TableCell colSpan={8} className="p-0 border-b border-slate-100">
                           <div className="px-12 py-3 bg-white">
                             <Table>
                               <TableHeader className="bg-transparent border-b border-slate-100">
@@ -764,6 +770,7 @@ export default function ProcessosPage() {
                                     />
                                   </TableHead>
                                   <TableHead className="text-sm font-medium text-slate-400 h-8 py-2">Cliente / CNPJ</TableHead>
+                                  <TableHead className="text-sm font-medium text-slate-400 h-8 py-2">Andamento</TableHead>
                                   <TableHead className="text-sm font-medium text-slate-400 h-8 text-center p-0 py-2">
                                     <div className="flex justify-center">
                                       <Select value={localSubStatus} onValueChange={setLocalSubStatus}>
@@ -825,6 +832,9 @@ export default function ProcessosPage() {
                                           </div>
                                           <span className="text-xs font-mono text-slate-400 mt-0.5">{client?.cnpj || '---'}</span>
                                         </div>
+                                      </TableCell>
+                                      <TableCell className="py-3">
+                                        <ProcessProgressIndicator progress={calculateProcessProgress(p.tarefas)} />
                                       </TableCell>
                                       <TableCell className="text-center py-3">
                                         <Badge className={cn(

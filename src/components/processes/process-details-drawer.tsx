@@ -50,6 +50,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/hooks/use-toast"
 import { assigneeSelectionValue, buildAssignmentOptions, historicalSelectionOption } from "@/lib/assignees"
+import { calculateProcessProgress } from "@/lib/process-progress"
 
 const toDateInputValue = (value?: string) => {
   if (!value) return ""
@@ -257,9 +258,7 @@ export function ProcessDetailsDrawer({ open, onOpenChange, process }: any) {
     }
   }
 
-  const progressValue = localTarefas.length > 0 
-    ? Math.round((localTarefas.filter(t => t.situacao === 'concluido').length / localTarefas.length) * 100)
-    : 0
+  const progressValue = calculateProcessProgress(localTarefas).percentage ?? 0
 
   const usersData = (team || [])
     .filter((u: any) => u && u.id && u.fullName)
