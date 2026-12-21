@@ -10,6 +10,8 @@ import {
   analyzeCertificateDeadlines,
   canExecuteAutomation,
   idempotencyKey,
+  requiresHumanApproval,
+  sanitizeExecutionError,
 } from "@/lib/automations/domain"
 
 export const runtime = "nodejs"
@@ -34,7 +36,12 @@ const entitySchema = z.object({
   agentId: z.string().trim().optional(),
   skillId: z.string().trim().optional(),
   trigger: z.string().trim().max(80).optional(),
+  riskLevel: z.enum(["CONSULTA", "ANALISE", "GERACAO_RELATORIO", "ATUALIZACAO_ADMINISTRATIVA", "ALTERACAO_DADOS_FISCAIS", "TRANSMISSAO_OBRIGACAO", "EMISSAO_DOCUMENTO_FISCAL", "PAGAMENTO"]).default("CONSULTA"),
   humanApprovalRequired: z.boolean().default(true),
+}).superRefine((value, context) => {
+  if (value.action === "createAutomation" && !value.agentId) context.addIssue({ code: "custom", path: ["agentId"], message: "Agente obrigatório." })
+  if (value.action === "createAutomation" && !value.skillId) context.addIssue({ code: "custom", path: ["skillId"], message: "Skill obrigatória." })
+  if (value.action === "createAutomation" && requiresHumanApproval(value.riskLevel) && !value.humanApprovalRequired) context.addIssue({ code: "custom", path: ["humanApprovalRequired"], message: "Aprovação humana obrigatória para este risco." })
 })
 
 const decisionSchema = z.object({
@@ -101,6 +108,12 @@ export async function GET(request: Request) {
       succeeded: executions.filter((item: any) => item.status === "CONCLUIDO").length,
       failed: executions.filter((item: any) => item.status === "FALHOU").length,
       awaitingApproval: approvals.filter((item: any) => item.status === "PENDENTE").length,
+      upcomingExecutions: automations.filter((item: any) => item.status === "ATIVA" && item.trigger !== "MANUAL").length,
+      recentHistory: executions.slice(0, 10).length,
+      operationalAlerts: [
+        ...(process.env.AUTOMATIONS_EMERGENCY_STOP === "true" ? ["Pausa geral de emergência ativa."] : []),
+        ...(executions.some((item: any) => item.status === "FALHOU" || item.status === "BLOQUEADO") ? ["Existem execuções com falha ou bloqueio para análise."] : []),
+      ],
     }
     return json({ ok: true, overview, agents, skills, automations, executions, approvals, providers: PROVIDER_CATALOG, adapters: MODULE_ADAPTERS })
   } catch (error) {
@@ -168,7 +181,7 @@ export async function POST(request: Request) {
         await audit(actor, "DEMO_EXECUTION_COMPLETED", { collection: COLLECTIONS.executions, id: key }, { totals: { total: report.total, expired: report.expired, expiringSoon: report.expiringSoon } })
         return json({ ok: true, executionId: key, report })
       } catch (error) {
-        await execution.update({ status: "FALHOU", error: error instanceof Error ? error.message : "Falha não identificada", finishedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() })
+        await execution.update({ status: "FALHOU", error: sanitizeExecutionError(error), finishedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() })
         throw error
       }
     }
@@ -192,6 +205,8 @@ export async function POST(request: Request) {
       skillId: input.skillId || null,
       trigger: input.trigger || (input.action === "createAutomation" ? "MANUAL" : null),
       humanApprovalRequired: input.humanApprovalRequired,
+      riskLevel: input.riskLevel,
+      executionMechanism: input.action === "createAgent" ? "NÃO DEFINIDO" : input.action === "createSkill" ? "NÃO DEFINIDO" : "DETERMINÍSTICO_PREPARADO",
       externalExecutionEnabled: false,
       createdBy: actor,
       createdAt: FieldValue.serverTimestamp(),

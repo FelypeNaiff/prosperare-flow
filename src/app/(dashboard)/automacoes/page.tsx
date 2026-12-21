@@ -32,7 +32,7 @@ import { KpiCard } from "@/components/dashboard/kpi-card"
 import { toast } from "@/hooks/use-toast"
 
 type CentralData = {
-  overview: Record<string, number>
+  overview: Record<string, any>
   agents: any[]
   skills: any[]
   automations: any[]
@@ -169,6 +169,8 @@ export default function AutomacoesPage() {
         <KpiCard label="Skills" value={data.overview.skills || 0} icon={Wrench} color="info" />
         <KpiCard label="Automações ativas" value={data.overview.activeAutomations || 0} icon={CheckCircle2} color="success" />
         <KpiCard label="Aguardando aprovação" value={data.overview.awaitingApproval || 0} icon={Clock3} color="warning" />
+        <KpiCard label="Execuções" value={data.overview.executions || 0} icon={FileClock} color="info" />
+        <KpiCard label="Com falha" value={data.overview.failed || 0} icon={XCircle} color="destructive" />
       </div>
 
       <Tabs defaultValue="overview" className="space-y-4">
@@ -193,13 +195,18 @@ export default function AutomacoesPage() {
             <Button onClick={() => void runDemo()} disabled={saving} variant="outline"><Play className="h-4 w-4 mr-2" />Executar apenas no Emulator</Button>
             <p className="text-xs text-amber-700">Em produção, a execução permanece bloqueada por política.</p>
           </CardContent></Card>
+          <Card><CardHeader><CardTitle>Indicadores operacionais</CardTitle><CardDescription>Somente dados retornados pelo backend.</CardDescription></CardHeader><CardContent className="space-y-2 text-sm text-slate-600">
+            <p>Próximas execuções: <strong>{data.overview.upcomingExecutions || 0}</strong></p>
+            <p>Histórico recente: <strong>{data.overview.recentHistory || 0}</strong></p>
+            {data.overview.operationalAlerts?.length ? <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-amber-800">{data.overview.operationalAlerts.map((alert: string) => <p key={alert}>{alert}</p>)}</div> : <p className="text-emerald-700">Nenhum alerta operacional.</p>}
+          </CardContent></Card>
         </TabsContent>
 
         <TabsContent value="agents"><EntitySection title="Agentes" description="Mecanismos de IA, determinísticos ou externos com menor privilégio." items={data.agents} empty="Nenhum agente configurado." onAdd={() => setModal("createAgent")} /></TabsContent>
         <TabsContent value="skills"><EntitySection title="Biblioteca de skills" description="As 12 categorias Autopilot são apenas metadados não configurados." items={data.skills} empty="Nenhuma skill cadastrada." onAdd={() => setModal("createSkill")} /></TabsContent>
         <TabsContent value="automations"><EntitySection title="Automações" description="Novas automações são sempre criadas desativadas." items={data.automations} empty="Nenhuma automação cadastrada." onAdd={() => setModal("createAutomation")} /></TabsContent>
         <TabsContent value="executions"><HistorySection items={data.executions} /></TabsContent>
-        <TabsContent value="approvals"><EntitySection title="Central de aprovações" description="Decisões são validadas e auditadas no backend." items={data.approvals} empty="Nenhuma aprovação pendente." /></TabsContent>
+        <TabsContent value="approvals"><ApprovalSection items={data.approvals} request={request} onComplete={load} /></TabsContent>
         <TabsContent value="integrations" className="grid lg:grid-cols-2 gap-4">
           <Card><CardHeader><CardTitle>Provedores</CardTitle><CardDescription>Nenhuma chamada real ou paga está habilitada.</CardDescription></CardHeader><CardContent className="space-y-2">{data.providers.map((item) => <Row key={item.id} title={item.name} status={item.status} />)}</CardContent></Card>
           <Card><CardHeader><CardTitle>Adaptadores</CardTitle><CardDescription>Contratos preparados; conexões externas indisponíveis.</CardDescription></CardHeader><CardContent className="space-y-2">{data.adapters.map((item) => <Row key={item.name} title={item.name} status={item.status} />)}</CardContent></Card>
@@ -236,4 +243,19 @@ function EntitySection({ title, description, items, empty, onAdd }: any) {
 
 function HistorySection({ items }: { items: any[] }) {
   return <Card><CardHeader><CardTitle>Histórico de execuções</CardTitle><CardDescription>Resultados e falhas sem segredos ou credenciais.</CardDescription></CardHeader><CardContent>{items.length === 0 ? <p className="text-sm text-slate-400 py-10 text-center">Nenhuma execução registrada.</p> : <div className="space-y-2">{items.map((item) => <div key={item.id} className="flex flex-col md:flex-row md:items-center justify-between gap-2 rounded-xl border border-slate-100 p-4"><div><p className="font-medium text-slate-800">{item.automationId || "Execução administrativa"}</p><p className="text-xs text-slate-400">{item.id} • tentativa {item.attempts || 1}</p></div><StatusBadge value={item.status} /></div>)}</div>}</CardContent></Card>
+}
+
+function ApprovalSection({ items, request, onComplete }: { items: any[]; request: (init?: RequestInit) => Promise<any>; onComplete: () => Promise<void> }) {
+  const [busy, setBusy] = useState<string | null>(null)
+  async function decide(approvalId: string, decision: "APROVADA" | "REJEITADA") {
+    setBusy(approvalId)
+    try {
+      await request({ method: "POST", body: JSON.stringify({ action: "decideApproval", approvalId, decision, justification: decision === "APROVADA" ? "Aprovada na Central de Automações." : "Rejeitada na Central de Automações." }) })
+      toast({ title: "Decisão registrada", description: "A aprovação foi vinculada à ação no backend." })
+      await onComplete()
+    } catch (error) {
+      toast({ title: "Decisão não registrada", description: error instanceof Error ? error.message : "Falha desconhecida.", variant: "destructive" })
+    } finally { setBusy(null) }
+  }
+  return <Card><CardHeader><CardTitle>Central de aprovações</CardTitle><CardDescription>Decisões são validadas e auditadas no backend.</CardDescription></CardHeader><CardContent>{items.length === 0 ? <p className="text-sm text-slate-400 py-10 text-center">Nenhuma aprovação pendente.</p> : <div className="space-y-3">{items.map((item) => <div key={item.id} className="rounded-xl border border-slate-200 p-4 space-y-3"><div className="flex items-start justify-between gap-3"><div><p className="font-semibold text-slate-800">{item.actionProposed || item.action || "Ação administrativa"}</p><p className="text-xs text-slate-500">Empresa: {item.companyId || "não especificada"}</p><p className="text-xs text-slate-500">Agente: {item.agentId || "não especificado"}</p></div><StatusBadge value={item.status} /></div>{item.status === "PENDENTE" && <div className="flex gap-2"><Button size="sm" onClick={() => void decide(item.id, "APROVADA")} disabled={busy === item.id}><ShieldCheck className="h-4 w-4 mr-1" />Aprovar</Button><Button size="sm" variant="outline" onClick={() => void decide(item.id, "REJEITADA")} disabled={busy === item.id}><XCircle className="h-4 w-4 mr-1" />Rejeitar</Button></div>}</div>)}</div>}</CardContent></Card>
 }

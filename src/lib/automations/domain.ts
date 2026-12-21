@@ -75,6 +75,30 @@ export const MODULE_ADAPTERS = [
   "CALIMA.app",
 ].map((name) => ({ name, status: "CONTRATO_PREPARADO", externalConnectionEnabled: false }))
 
+export const AUTOMATION_ADAPTER_CONTRACTS = {
+  certificates: { module: "Certidões Negativas", operations: ["consultar", "classificar", "atualizarRegistro", "anexarDocumento", "registrarHistorico"], writesEnabled: false },
+  fiscal: { module: "Fiscal", operations: ["consultarSituacao", "identificarPendencias", "prepararGuias", "gerarRelatorio", "criarDemanda"], writesEnabled: false },
+  payroll: { module: "Departamento Pessoal", operations: ["consultarAutorizado", "identificarPendencias", "organizarDocumentos", "auxiliarConferencia"], writesEnabled: false },
+  accounting: { module: "Contábil", operations: ["analisarArquivos", "validarEcdEcf", "identificarInconsistencias", "gerarRelatorio", "criarDemanda"], writesEnabled: false },
+  processes: { module: "Processos", operations: ["associarAutomacao", "identificarElegibilidade", "registrarResultado", "proporChecklist"], writesEnabled: false },
+  demands: { module: "Demandas", operations: ["gerarAlerta", "encaminharFalha", "solicitarAnalise", "associarExecucao"], writesEnabled: false },
+  agenda: { module: "Agenda", operations: ["prepararGatilhoVencimento", "consultarProgramacao"], writesEnabled: false },
+  documents: { module: "Documentos", operations: ["referenciarDocumentoGerado", "consultarMetadados"], writesEnabled: false },
+  drive: { module: "Google Drive", operations: ["prepararUpload", "calcularHash", "registrarUpload"], writesEnabled: false, externalConnectionEnabled: false },
+  calima: { module: "CALIMA.app", operations: ["importarArquivoEstruturado", "exportarArquivoEstruturado", "automacaoAssistidaAutorizada"], writesEnabled: false, externalConnectionEnabled: false },
+} as const
+
+export const SENSITIVE_AUTOMATION_RISKS = new Set(["ALTERACAO_DADOS_FISCAIS", "TRANSMISSAO_OBRIGACAO", "EMISSAO_DOCUMENTO_FISCAL", "PAGAMENTO"])
+
+export function requiresHumanApproval(riskLevel: string | undefined) {
+  return !riskLevel || SENSITIVE_AUTOMATION_RISKS.has(String(riskLevel).toUpperCase())
+}
+
+export function sanitizeExecutionError(error: unknown) {
+  const message = error instanceof Error ? error.message : "Falha não identificada"
+  return message.replace(/(password|senha|token|secret|pin|certificado|api[_-]?key)\s*[:=]\s*[^\s,;]+/gi, "$1=[REDACTED]").slice(0, 500)
+}
+
 export type CertificateRecord = {
   id?: string
   validade?: string | null

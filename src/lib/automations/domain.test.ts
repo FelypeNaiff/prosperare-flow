@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { AUTOPILOT_SKILL_CATALOG, analyzeCertificateDeadlines, canExecuteAutomation, idempotencyKey, isCompanyAuthorized } from "./domain"
+import { AUTOPILOT_SKILL_CATALOG, analyzeCertificateDeadlines, canExecuteAutomation, idempotencyKey, isCompanyAuthorized, requiresHumanApproval, sanitizeExecutionError } from "./domain"
 
 test("catálogo inicial contém somente os 12 metadados não configurados", () => {
   assert.equal(AUTOPILOT_SKILL_CATALOG.length, 12)
@@ -34,4 +34,13 @@ test("gera chave idempotente estável", () => {
 test("mantém isolamento explícito entre empresas", () => {
   assert.equal(isCompanyAuthorized(["empresa-a"], "empresa-a"), true)
   assert.equal(isCompanyAuthorized(["empresa-a"], "empresa-b"), false)
+})
+
+test("exige aprovação para riscos sensíveis", () => {
+  assert.equal(requiresHumanApproval("PAGAMENTO"), true)
+  assert.equal(requiresHumanApproval("CONSULTA"), false)
+})
+
+test("redige segredos de erros de execução", () => {
+  assert.equal(sanitizeExecutionError(new Error("token=abc123 senha:segredo")), "token=[REDACTED] senha=[REDACTED]")
 })

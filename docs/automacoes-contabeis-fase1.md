@@ -36,7 +36,7 @@ O adaptador futuro armazenará apenas configuração por empresa, pasta autoriza
 
 ## CALIMA.app
 
-Antes da integração será verificada a documentação oficial vigente. A ordem de preferência é API oficial, importação/exportação documentada e arquivos estruturados. Automação assistida local será considerada apenas quando autorizada e sem contornar controles do produto.
+Na verificação inicial, a página oficial do Calima descreve o módulo Integra Contador como integração oficial com a API do SERPRO, dentro do Calima Pro, e informa que a habilitação depende do módulo e de procurações eletrônicas por empresa. Isso não constitui uma API pública do CALIMA.app para o FLOW. A ordem de implementação permanece: API oficial/documentada, importação/exportação de arquivos estruturados e, apenas se aprovada, automação assistida local sem contornar controles do produto. Fonte: https://www.calima.com.br/integracontador
 
 ## Kit Autopilot
 
