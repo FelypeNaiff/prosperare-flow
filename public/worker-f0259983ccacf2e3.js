@@ -1,0 +1,1 @@
+globalThis.addEventListener("activate",e=>{e.waitUntil(caches.delete("apis"))});

@@ -1,0 +1,20 @@
+{
+  "cnpj": "PREENCHER_SOMENTE_COM_DADOS_CONFIRMADOS",
+  "razaoSocial": "PREENCHER",
+  "nomeFantasia": "PREENCHER",
+  "regime": "PREENCHER: MEI, SIMPLES NACIONAL, LUCRO PRESUMIDO ou LUCRO REAL",
+  "inscricaoMunicipal": "PREENCHER",
+  "uf": "AP",
+  "cidade": "Macapá",
+  "codigoIbge": "1600303",
+  "endereco": {
+    "logradouro": "PREENCHER",
+    "numero": "PREENCHER",
+    "complemento": "",
+    "bairro": "PREENCHER",
+    "cidade": "Macapá",
+    "uf": "AP",
+    "cep": "PREENCHER",
+    "codigoIbge": "1600303"
+  }
+}

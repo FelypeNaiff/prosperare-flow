@@ -1,37 +1,26 @@
 'use client';
 
-import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
-import { getAuth, Auth } from 'firebase/auth';
-import { getFirestore, Firestore } from 'firebase/firestore';
+import { initializeApp, getApps } from 'firebase/app';
+import { connectAuthEmulator, getAuth } from 'firebase/auth';
+import { connectFirestoreEmulator, getFirestore } from 'firebase/firestore';
 import { firebaseConfig } from './config';
 
-/**
- * Singleton Pattern Absoluto no globalThis:
- * Garante que apenas uma instância de cada serviço exista, mesmo com HMR do Next.js.
- * Isso elimina definitivamente o erro FIRESTORE INTERNAL ASSERTION FAILED (ID: ca9).
- */
-const globalForFirebase = globalThis as unknown as {
-  firebaseApp: FirebaseApp | undefined;
-  firebaseAuth: Auth | undefined;
-  firebaseFirestore: Firestore | undefined;
-};
+const appName = `prosperare-${firebaseConfig.projectId}`;
+const app = getApps().find(candidate => candidate.name === appName) ?? initializeApp(firebaseConfig, appName);
+const auth = getAuth(app);
+const firestore = getFirestore(app);
 
-const app = 
-  globalForFirebase.firebaseApp ?? 
-  (getApps().length > 0 ? getApp() : initializeApp(firebaseConfig));
+const emulatorEnabled = process.env.NEXT_PUBLIC_FIREBASE_USE_EMULATORS === 'true';
+const globalForEmulators = globalThis as unknown as { firebaseEmulatorsConnected?: boolean };
 
-const auth = 
-  globalForFirebase.firebaseAuth ?? 
-  getAuth(app);
-
-const firestore = 
-  globalForFirebase.firebaseFirestore ?? 
-  getFirestore(app);
-
-if (process.env.NODE_ENV !== 'production') {
-  globalForFirebase.firebaseApp = app;
-  globalForFirebase.firebaseAuth = auth;
-  globalForFirebase.firebaseFirestore = firestore;
+if (emulatorEnabled && !globalForEmulators.firebaseEmulatorsConnected) {
+  const expectedProject = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+  if (!expectedProject?.startsWith('demo-') || app.options.projectId !== expectedProject) {
+    throw new Error('Ambiente local inseguro: os emuladores exigem um projeto Firebase demo-* explícito.');
+  }
+  connectAuthEmulator(auth, process.env.NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_URL || 'http://127.0.0.1:9099', { disableWarnings: true });
+  connectFirestoreEmulator(firestore, process.env.NEXT_PUBLIC_FIRESTORE_EMULATOR_HOST || '127.0.0.1', Number(process.env.NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT || 8080));
+  globalForEmulators.firebaseEmulatorsConnected = true;
 }
 
 export { app as firebaseApp, auth, firestore };
