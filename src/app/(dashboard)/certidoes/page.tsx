@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useMemo } from "react"
+import { useState, useMemo, useEffect } from "react"
 import { 
   ShieldCheck, 
   Search, 
@@ -58,21 +58,31 @@ import {
   deleteDocumentNonBlocking
 } from "@/firebase"
 import { collection, doc } from "firebase/firestore"
-import { format, parseISO, isBefore, addDays, isValid, differenceInDays } from "date-fns"
+import { format, parseISO, isValid } from "date-fns"
 import { addCanvasToOfficialPdf } from "@/lib/official-letterhead"
+import { CND_TYPES, resolveCertificateSituation, type CertificateType } from "@/lib/certidoes/status"
 
-const CND_TYPES = [
-  "Federal",
-  "FGTS",
-  "Trabalhista",
-  "Estadual",
-  "Municipal"
-]
+type CertificateFilter = "all" | "regular" | "pending" | "expiring" | "irregular"
+
+const FILTER_LABELS: Record<CertificateFilter, string> = {
+  all: "Todas as empresas",
+  regular: "100% regulares",
+  pending: "Pendentes / faltantes",
+  expiring: "Vencendo nos próximos 15 dias",
+  irregular: "Vencidas / irregulares",
+}
 
 export default function CertidoesPage() {
   const firestore = useFirestore()
   const { userLoaded } = useUser()
   const [searchTerm, setSearchTerm] = useState("")
+  const [activeFilter, setActiveFilter] = useState<CertificateFilter>("all")
+  const [statusNow, setStatusNow] = useState(() => new Date())
+
+  useEffect(() => {
+    const interval = window.setInterval(() => setStatusNow(new Date()), 60_000)
+    return () => window.clearInterval(interval)
+  }, [])
 
   const certidoesQuery = useMemoFirebase(() => userLoaded ? collection(firestore, "certidoes") : null, [firestore, userLoaded])
   const { data: certidoes = [], isLoading: certsLoading } = useCollection(certidoesQuery)
@@ -102,62 +112,35 @@ export default function CertidoesPage() {
     observacoes: ""
   })
 
-  const processedClients = useMemo(() => {
-    const searchLower = searchTerm.toLowerCase()
-    const today = new Date()
-    const warningDate = addDays(today, 15)
-
+  const resolvedClients = useMemo(() => {
     return (clients || []).map((client: any) => {
       const clientCerts = (certidoes || []).filter((c: any) => c.clienteId === client.id)
-      
-      const certsByType: any = {}
-      let missingCount = 0
-      let vencidasCount = 0
-      let warningCount = 0
-
-      CND_TYPES.forEach(t => {
-         const cert = clientCerts.find((c: any) => c.tipo === t)
-         certsByType[t] = cert || null
-         
-         if (cert) {
-           const valDate = cert.validade ? new Date(cert.validade) : null
-           let isLate = cert.status === 'VENCIDA' || cert.status === 'POSITIVA'
-           let isWarning = cert.status === 'POSITIVA_EFEITO_NEGATIVA'
-
-           if (!isLate && valDate && isValid(valDate)) {
-             if (isBefore(valDate, today)) isLate = true;
-             else if (isBefore(valDate, warningDate)) isWarning = true;
-           }
-
-           if (isLate) vencidasCount++;
-           else if (isWarning) warningCount++;
-         } else {
-           missingCount++;
-         }
-      })
-      
-      let statusGeral = "REGULAR"
-      if (vencidasCount > 0) statusGeral = "IRREGULAR"
-      else if (missingCount === CND_TYPES.length) statusGeral = "SEM_DADOS"
-      else if (warningCount > 0) statusGeral = "ALERTA"
-      else if (missingCount > 0) statusGeral = "PENDENTE"
-
-      return {
-         ...client,
-         certsByType,
-         statusGeral,
-         vencidasCount,
-         warningCount
-      }
-    }).filter((c: any) => {
-       if (!searchTerm) return true;
-       return c.corporateName?.toLowerCase().includes(searchLower) || c.cnpj?.includes(searchTerm)
+      return { ...client, ...resolveCertificateSituation(client, clientCerts, statusNow) }
     }).sort((a: any, b: any) => {
-       if (a.statusGeral === "IRREGULAR" && b.statusGeral !== "IRREGULAR") return -1
-       if (b.statusGeral === "IRREGULAR" && a.statusGeral !== "IRREGULAR") return 1
-       return (a.corporateName || "").localeCompare(b.corporateName || "")
+      if (a.statusGeral === "IRREGULAR" && b.statusGeral !== "IRREGULAR") return -1
+      if (b.statusGeral === "IRREGULAR" && a.statusGeral !== "IRREGULAR") return 1
+      return (a.corporateName || "").localeCompare(b.corporateName || "")
     })
-  }, [clients, certidoes, searchTerm])
+  }, [clients, certidoes, statusNow])
+
+  const searchedClients = useMemo(() => {
+    const searchLower = searchTerm.trim().toLowerCase()
+    const searchCnpj = searchTerm.replace(/\D/g, "")
+    if (!searchLower && !searchCnpj) return resolvedClients
+    return resolvedClients.filter((client: any) => {
+      return client.corporateName?.toLowerCase().includes(searchLower) || (searchCnpj && client.cnpj?.replace(/\D/g, "").includes(searchCnpj))
+    })
+  }, [resolvedClients, searchTerm])
+
+  const processedClients = useMemo(() => {
+    if (activeFilter === "all") return searchedClients
+    return searchedClients.filter((client: any) => {
+      if (activeFilter === "regular") return client.isRegular
+      if (activeFilter === "pending") return client.isPending
+      if (activeFilter === "expiring") return client.isExpiringSoon
+      return client.isIrregular
+    })
+  }, [activeFilter, searchedClients])
 
   const stats = useMemo(() => {
     let regulares = 0
@@ -165,15 +148,15 @@ export default function CertidoesPage() {
     let irregulares = 0
     let pendentes = 0
 
-    processedClients.forEach(c => {
-       if (c.statusGeral === 'REGULAR') regulares++;
-       else if (c.statusGeral === 'IRREGULAR') irregulares++;
-       else if (c.statusGeral === 'ALERTA') aVencer++;
-       else pendentes++;
+    searchedClients.forEach(c => {
+       if (c.isRegular) regulares++
+       if (c.isExpiringSoon) aVencer++
+       if (c.isIrregular) irregulares++
+       if (c.isPending) pendentes++
     })
     
-    return { empresas: processedClients.length, regulares, aVencer, irregulares, pendentes }
-  }, [processedClients])
+    return { empresas: searchedClients.length, regulares, aVencer, irregulares, pendentes }
+  }, [searchedClients])
 
   const handleOpenModal = (client: any, type: string, existingCert: any) => {
     setActiveClient(client)
@@ -483,11 +466,22 @@ export default function CertidoesPage() {
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-        <KpiCard label="Empresas" value={stats.empresas} icon={Building2} color="info" />
-        <KpiCard label="100% Regulares" value={stats.regulares} icon={ShieldCheck} color="success" />
-        <KpiCard label="Pendentes / Faltantes" value={stats.pendentes} icon={FileStack} color="info" />
-        <KpiCard label="Vencendo (15d)" value={stats.aVencer} icon={AlertTriangle} color="warning" />
-        <KpiCard label="C/ Irregularidade" value={stats.irregulares} icon={AlertTriangle} color="destructive" />
+        <KpiCard label="Empresas" value={stats.empresas} icon={Building2} color="info" onClick={() => setActiveFilter("all")} className={activeFilter === "all" ? "ring-2 ring-[#2574A9]/40" : undefined} />
+        <KpiCard label="100% Regulares" value={stats.regulares} icon={ShieldCheck} color="success" onClick={() => setActiveFilter("regular")} className={activeFilter === "regular" ? "ring-2 ring-[#2563EB]/40" : undefined} />
+        <KpiCard label="Pendentes / Faltantes" value={stats.pendentes} icon={FileStack} color="info" onClick={() => setActiveFilter("pending")} className={activeFilter === "pending" ? "ring-2 ring-[#2574A9]/40" : undefined} />
+        <KpiCard label="Vencendo (15d)" value={stats.aVencer} icon={AlertTriangle} color="warning" onClick={() => setActiveFilter("expiring")} className={activeFilter === "expiring" ? "ring-2 ring-[#F2B705]/50" : undefined} />
+        <KpiCard label="C/ Irregularidade" value={stats.irregulares} icon={AlertTriangle} color="destructive" onClick={() => setActiveFilter("irregular")} className={activeFilter === "irregular" ? "ring-2 ring-[#E74C3C]/40" : undefined} />
+      </div>
+
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1" role="status" aria-live="polite">
+        <p className="text-xs font-medium text-[#39586D]">
+          Filtro ativo: <span className="font-bold">{FILTER_LABELS[activeFilter]}</span> · {processedClients.length} empresa(s) encontrada(s)
+        </p>
+        {activeFilter !== "all" && (
+          <Button variant="ghost" size="sm" className="self-start sm:self-auto text-[#2563EB]" onClick={() => setActiveFilter("all")}>
+            Limpar filtro
+          </Button>
+        )}
       </div>
 
       <div id="pdf-export-content" className="bg-white">
@@ -549,34 +543,26 @@ export default function CertidoesPage() {
                     </TableCell>
                     
                     {CND_TYPES.map(type => {
-                      const cert = item.certsByType[type]
-                      const valDate = cert?.validade ? parseISO(cert.validade) : null;
-                      const today = new Date();
-                      
-                      let isLate = cert?.status === 'VENCIDA' || cert?.status === 'POSITIVA';
-                      let isWarning = cert?.status === 'POSITIVA_EFEITO_NEGATIVA';
-                      
-                      if (valDate && isValid(valDate)) {
-                        if (isBefore(valDate, today)) {
-                          isLate = true;
-                        } else if (differenceInDays(valDate, today) <= 30) {
-                          isWarning = true;
-                        }
-                      }
+                      const situation = item.situations[type as CertificateType]
+                      const cert = situation?.certificate
+                      const valDate = situation?.validityDate ? parseISO(situation.validityDate) : null
+                      const dateStr = valDate && isValid(valDate) ? format(valDate, 'dd/MM/yyyy') : '---'
+                      const notApplicable = !situation?.applicable
+                      const isLate = situation?.irregular
+                      const isWarning = situation?.status === 'VENCENDO'
+                      const isMissing = situation?.missing
 
-                      const dateStr = valDate && isValid(valDate) ? format(valDate, 'dd/MM/yyyy') : '---';
+                      const statusWord = notApplicable ? 'N/A' : isMissing ? 'Sem Registro' : isLate ? 'VENCIDO' : isWarning ? 'ALERTA' : 'OK';
 
-                      const statusWord = !cert ? 'ND' : isLate ? 'VENCIDO' : isWarning ? 'ALERTA' : 'OK';
+                      const wrapperClass = notApplicable ? "bg-slate-50 border-dashed border border-[#D2D7DB] text-[#98A7AA]" : isMissing ? "bg-transparent border-dashed border border-[#D2D7DB]" :
+                                        isLate ? "bg-white border hover:bg-[#FEE2E2] border-[#E74C3C]/20 text-[#E74C3C]" :
+                                        isWarning ? "bg-white border hover:bg-[#FFF4E5] border-[#F39C12]/30 text-[#F39C12]" :
+                                        "bg-white border hover:bg-[#E6F6F0] border-[#2563EB]/30 text-[#2563EB]";
 
-                      const wrapperClass = !cert ? "bg-transparent border-dashed border border-[#D2D7DB]" :
-                                       isLate ? "bg-white border hover:bg-[#FEE2E2] border-[#E74C3C]/20 text-[#E74C3C]" :
-                                       isWarning ? "bg-white border hover:bg-[#FFF4E5] border-[#F39C12]/30 text-[#F39C12]" :
-                                       "bg-white border hover:bg-[#E6F6F0] border-[#2563EB]/30 text-[#2563EB]";
-
-                      const badgeClass = !cert ? "bg-[#F4F5F7] text-[#98A7AA]" :
-                                         isLate ? "bg-[#E74C3C] text-white" :
-                                         isWarning ? "bg-[#F39C12] text-white" :
-                                         "bg-[#2563EB] text-white";
+                      const badgeClass = notApplicable || isMissing ? "bg-[#F4F5F7] text-[#98A7AA]" :
+                                          isLate ? "bg-[#E74C3C] text-white" :
+                                          isWarning ? "bg-[#F39C12] text-white" :
+                                          "bg-[#2563EB] text-white";
 
                       return (
                         <TableCell key={type} className="text-center p-1.5">
@@ -587,9 +573,9 @@ export default function CertidoesPage() {
                                  "flex-1 flex flex-col lg:flex-row items-center justify-between gap-1 p-1.5 rounded-lg cursor-pointer transition-all shadow-sm active:scale-95",
                                  wrapperClass
                                )}
-                               title={cert ? `Vencimento: ${dateStr}` : 'Clique para registrar'}
-                             >
-                               <span className="text-[10px] font-bold font-mono tracking-tight">{!cert ? 'Sem Registro' : dateStr}</span>
+                                title={notApplicable ? 'Certidão não aplicável' : cert ? `Vencimento: ${dateStr}` : 'Clique para registrar'}
+                              >
+                                <span className="text-[10px] font-bold font-mono tracking-tight">{notApplicable ? 'N/A' : !cert ? 'Sem Registro' : dateStr}</span>
                                <Badge className={cn("text-[8px] font-medium px-1.5 py-0 min-h-0 h-4 border-none shrink-0", badgeClass)}>
                                  {statusWord}
                                </Badge>

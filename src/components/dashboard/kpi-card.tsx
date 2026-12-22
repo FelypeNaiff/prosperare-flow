@@ -49,6 +49,15 @@ export const KpiCard = memo(function KpiCard({
         className
       )}
       onClick={onClick}
+      onKeyDown={onClick ? (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault()
+          onClick()
+        }
+      } : undefined}
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      aria-label={onClick ? `${label}: ${value}` : undefined}
     >
       <CardContent className="p-5 md:p-6">
         <div className="flex justify-between items-start">
