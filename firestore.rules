@@ -52,6 +52,8 @@ service cloud.firestore {
     match /automationExecutions/{document=**} { allow read, write: if false; }
     match /automationApprovals/{document=**} { allow read, write: if false; }
     match /automationAuditLogs/{document=**} { allow read, write: if false; }
+    match /automationSkillImports/{document=**} { allow read, write: if false; }
+    match /automationSkillVersions/{document=**} { allow read, write: if false; }
 
     // Compatibilidade temporária: as coleções operacionais serão segmentadas
     // por perfil e empresa nas próximas etapas. Users e accessProfiles ficam
@@ -63,7 +65,8 @@ service cloud.firestore {
         && !(topLevelCollection in [
           'fiscalCompanyConfigs', 'fiscalDocuments', 'fiscalArtifacts', 'fiscalWebhookEvents',
           'automationAgents', 'automationSkills', 'automations', 'automationExecutions',
-          'automationApprovals', 'automationAuditLogs'
+          'automationApprovals', 'automationAuditLogs', 'automationSkillImports',
+          'automationSkillVersions'
         ]);
     }
   }

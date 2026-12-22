@@ -50,3 +50,6 @@ next-env.d.ts
 firebase-debug.log
 firestore-debug.log
 /.firebase/
+
+# Proprietary Contábil Sem Clique Autopilot kit (kept local for controlled import)
+/Contabil-Sem-Clique-Autopilot/

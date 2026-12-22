@@ -38,12 +38,15 @@ type CentralData = {
   automations: any[]
   executions: any[]
   approvals: any[]
+  imports: any[]
+  versions: any[]
+  skillMechanisms: string[]
   providers: any[]
   adapters: any[]
 }
 
 const EMPTY_DATA: CentralData = {
-  overview: {}, agents: [], skills: [], automations: [], executions: [], approvals: [], providers: [], adapters: [],
+  overview: {}, agents: [], skills: [], automations: [], executions: [], approvals: [], imports: [], versions: [], skillMechanisms: [], providers: [], adapters: [],
 }
 
 const statusClass: Record<string, string> = {
@@ -68,15 +71,24 @@ export default function AutomacoesPage() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [modal, setModal] = useState<"createAgent" | "createSkill" | "createAutomation" | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
+  const [importFile, setImportFile] = useState<File | null>(null)
+  const [importName, setImportName] = useState("")
+  const [importDescription, setImportDescription] = useState("")
+  const [importText, setImportText] = useState("")
+  const [importCategory, setImportCategory] = useState("autopilot-04")
+  const [importAnalysis, setImportAnalysis] = useState<any | null>(null)
+  const [importId, setImportId] = useState<string | null>(null)
   const [form, setForm] = useState({ name: "", description: "", department: "CONTÁBIL", agentId: "", skillId: "", trigger: "MANUAL" })
   const isAdmin = ["ADMINISTRADOR", "SÓCIO"].includes(String(selectedUser?.profile || "").toUpperCase())
 
   const request = useCallback(async (init?: RequestInit) => {
     if (!user) throw new Error("Sessão indisponível.")
     const token = await user.getIdToken()
+    const isFormData = typeof FormData !== "undefined" && init?.body instanceof FormData
     const response = await fetch("/api/automations", {
       ...init,
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...(init?.headers || {}) },
+      headers: { ...(isFormData ? {} : { "Content-Type": "application/json" }), Authorization: `Bearer ${token}`, ...(init?.headers || {}) },
       cache: "no-store",
     })
     const body = await response.json()
@@ -134,6 +146,30 @@ export default function AutomacoesPage() {
     } finally {
       setSaving(false)
     }
+  }
+
+  async function analyzeImport() {
+    setSaving(true)
+    try {
+      let body: BodyInit
+      if (importFile) {
+        const form = new FormData(); form.set("action", "analyzeSkillImport"); form.set("name", importName); form.set("description", importDescription); form.set("categoryId", importCategory); form.set("file", importFile); body = form
+      } else {
+        body = JSON.stringify({ action: "analyzeManualSkill", name: importName, description: importDescription, instructionText: importText, categoryId: importCategory })
+      }
+      const result = await request({ method: "POST", body })
+      setImportAnalysis(result.analysis); setImportId(result.importId)
+      toast({ title: "Arquivo analisado", description: "Revise os metadados antes de confirmar a importação." })
+    } catch (error) { toast({ title: "Importação bloqueada", description: error instanceof Error ? error.message : "Falha desconhecida.", variant: "destructive" }) } finally { setSaving(false) }
+  }
+
+  async function confirmImport() {
+    if (!importId) return
+    setSaving(true)
+    try {
+      await request({ method: "POST", body: JSON.stringify({ action: "confirmSkillImport", importId, categoryId: importCategory, department: "FISCAL", mechanism: "FLOW_DETERMINISTICO", companyIds: [], humanApprovalRequired: true }) })
+      toast({ title: "Skill importada", description: "A skill permanece não operacional até configuração e homologação." }); setImportOpen(false); setImportAnalysis(null); setImportId(null); setImportFile(null); await load()
+    } catch (error) { toast({ title: "Confirmação não realizada", description: error instanceof Error ? error.message : "Falha desconhecida.", variant: "destructive" }) } finally { setSaving(false) }
   }
 
   if (!isAdmin) {
@@ -203,7 +239,7 @@ export default function AutomacoesPage() {
         </TabsContent>
 
         <TabsContent value="agents"><EntitySection title="Agentes" description="Mecanismos de IA, determinísticos ou externos com menor privilégio." items={data.agents} empty="Nenhum agente configurado." onAdd={() => setModal("createAgent")} /></TabsContent>
-        <TabsContent value="skills"><EntitySection title="Biblioteca de skills" description="As 12 categorias Autopilot são apenas metadados não configurados." items={data.skills} empty="Nenhuma skill cadastrada." onAdd={() => setModal("createSkill")} /></TabsContent>
+        <TabsContent value="skills"><SkillsSection skills={data.skills} imports={data.imports} onAdd={() => setModal("createSkill")} onImport={() => setImportOpen(true)} /></TabsContent>
         <TabsContent value="automations"><EntitySection title="Automações" description="Novas automações são sempre criadas desativadas." items={data.automations} empty="Nenhuma automação cadastrada." onAdd={() => setModal("createAutomation")} /></TabsContent>
         <TabsContent value="executions"><HistorySection items={data.executions} /></TabsContent>
         <TabsContent value="approvals"><ApprovalSection items={data.approvals} request={request} onComplete={load} /></TabsContent>
@@ -225,6 +261,21 @@ export default function AutomacoesPage() {
           <DialogFooter><Button variant="outline" onClick={() => setModal(null)}>Cancelar</Button><Button onClick={() => void submit()} disabled={saving || !form.name || !form.description}>{saving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}Salvar inativo</Button></DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <Dialog open={importOpen} onOpenChange={(open) => { if (!open) { setImportOpen(false); setImportAnalysis(null); setImportId(null) } }}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader><DialogTitle>Importar skill com revisão segura</DialogTitle><DialogDescription>Arquivos são tratados como dados não confiáveis. Scripts, credenciais e execução automática são bloqueados.</DialogDescription></DialogHeader>
+          <div className="space-y-4 py-2">
+            <div><Label>Arquivo SKILL.md, Markdown, JSON ou ZIP</Label><Input type="file" accept=".md,.markdown,.json,.zip" onChange={(event) => setImportFile(event.target.files?.[0] || null)} /></div>
+            <div><Label>Nome manual (opcional)</Label><Input value={importName} onChange={(event) => setImportName(event.target.value)} placeholder="Usado apenas se não estiver declarado" /></div>
+            <div><Label>Descrição manual (opcional)</Label><Textarea value={importDescription} onChange={(event) => setImportDescription(event.target.value)} /></div>
+            <div><Label>Categoria do catálogo</Label><Select value={importCategory} onValueChange={setImportCategory}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{data.skills.filter((skill) => String(skill.id).startsWith("autopilot-")).map((skill) => <SelectItem key={skill.id} value={skill.id}>{skill.name}</SelectItem>)}</SelectContent></Select></div>
+            {!importFile && <div><Label>Instruções manuais</Label><Textarea value={importText} onChange={(event) => setImportText(event.target.value)} className="min-h-40 font-mono text-xs" placeholder="Cole instruções sem credenciais ou comandos executáveis" /></div>}
+            {importAnalysis && <div className="rounded-xl border border-blue-100 bg-blue-50/50 p-4 space-y-2 text-sm"><p className="font-semibold text-slate-800">Revisão da análise</p><p>Nome: {importAnalysis.name || "não declarado"}</p><p>Autor/origem: {importAnalysis.author || "não declarado"}</p><p>Versão: {importAnalysis.version || "não declarada"}</p><p>Arquivo principal: {importAnalysis.primaryFile || "não identificado"}</p><p>Dependências: {importAnalysis.dependencies?.length ? importAnalysis.dependencies.join(", ") : "não declaradas"}</p><p>Ferramentas: {importAnalysis.tools?.length ? importAnalysis.tools.join(", ") : "não declaradas"}</p><p className="text-amber-700">Status: AGUARDANDO ANÁLISE — ainda não operacional.</p></div>}
+          </div>
+          <DialogFooter><Button variant="outline" onClick={() => setImportOpen(false)}>Cancelar</Button>{!importAnalysis ? <Button onClick={() => void analyzeImport()} disabled={saving || (!importFile && !importText)}>{saving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}Analisar com segurança</Button> : <Button onClick={() => void confirmImport()} disabled={saving}>{saving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}Confirmar como importada</Button>}</DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
@@ -243,6 +294,10 @@ function EntitySection({ title, description, items, empty, onAdd }: any) {
 
 function HistorySection({ items }: { items: any[] }) {
   return <Card><CardHeader><CardTitle>Histórico de execuções</CardTitle><CardDescription>Resultados e falhas sem segredos ou credenciais.</CardDescription></CardHeader><CardContent>{items.length === 0 ? <p className="text-sm text-slate-400 py-10 text-center">Nenhuma execução registrada.</p> : <div className="space-y-2">{items.map((item) => <div key={item.id} className="flex flex-col md:flex-row md:items-center justify-between gap-2 rounded-xl border border-slate-100 p-4"><div><p className="font-medium text-slate-800">{item.automationId || "Execução administrativa"}</p><p className="text-xs text-slate-400">{item.id} • tentativa {item.attempts || 1}</p></div><StatusBadge value={item.status} /></div>)}</div>}</CardContent></Card>
+}
+
+function SkillsSection({ skills, imports, onAdd, onImport }: { skills: any[]; imports: any[]; onAdd: () => void; onImport: () => void }) {
+  return <Card><CardHeader className="flex-row items-center justify-between"><div><CardTitle>Biblioteca de skills</CardTitle><CardDescription>As 12 categorias Autopilot permanecem não configuradas; importações exigem revisão.</CardDescription></div><div className="flex gap-2"><Button variant="outline" onClick={onImport}><Plus className="h-4 w-4 mr-2" />Importar</Button><Button onClick={onAdd}><Plus className="h-4 w-4 mr-2" />Cadastrar</Button></div></CardHeader><CardContent><div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">{skills.map((item: any) => <div key={item.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2"><div className="flex items-start justify-between gap-3"><p className="font-semibold text-slate-800">{item.name || item.id}</p><StatusBadge value={item.status} /></div><p className="text-xs text-slate-500 line-clamp-3">{item.description || "Sem descrição declarada."}</p><p className="text-[10px] uppercase font-bold text-slate-400">{item.department || item.category || "Sem departamento declarado"}</p>{item.version && <p className="text-[10px] text-slate-400">Versão {item.version}</p>}</div>)}</div>{imports.length > 0 && <div className="mt-5 border-t pt-4"><p className="text-sm font-semibold text-slate-700 mb-2">Importações recentes</p><div className="space-y-2">{imports.slice(0, 5).map((item: any) => <div key={item.id} className="flex justify-between gap-2 rounded-lg border border-slate-100 p-3 text-xs"><span>{item.sourceName || item.id}</span><StatusBadge value={item.status} /></div>)}</div></div>}</CardContent></Card>
 }
 
 function ApprovalSection({ items, request, onComplete }: { items: any[]; request: (init?: RequestInit) => Promise<any>; onComplete: () => Promise<void> }) {

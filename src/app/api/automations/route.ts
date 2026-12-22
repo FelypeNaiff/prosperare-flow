@@ -13,6 +13,7 @@ import {
   requiresHumanApproval,
   sanitizeExecutionError,
 } from "@/lib/automations/domain"
+import { SKILL_IMPORT_LIMITS, analyzeSkillFiles, contentHash, containsCredentialMarker, fixtureSkillFiles, inspectZip } from "@/lib/automations/skill-import"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -24,7 +25,11 @@ const COLLECTIONS = {
   executions: "automationExecutions",
   approvals: "automationApprovals",
   audits: "automationAuditLogs",
+  imports: "automationSkillImports",
+  versions: "automationSkillVersions",
 } as const
+
+const SKILL_MECHANISMS = ["FLOW_DETERMINISTICO", "OPENAI", "ANTHROPIC_CLAUDE", "GOOGLE_GEMINI", "AGENTE_LOCAL_WINDOWS", "API_EXTERNA_OFICIAL", "OPERADOR_ASSISTIDO"] as const
 
 const entitySchema = z.object({
   action: z.enum(["createAgent", "createSkill", "createAutomation"]),
@@ -55,6 +60,19 @@ const runSchema = z.object({
   action: z.literal("runCertificateDemo"),
   referenceDate: z.string().datetime().optional(),
 })
+
+const confirmImportSchema = z.object({
+  action: z.literal("confirmSkillImport"),
+  importId: z.string().min(1),
+  categoryId: z.string().min(1),
+  department: z.string().trim().min(2).max(80),
+  mechanism: z.enum(SKILL_MECHANISMS),
+  companyIds: z.array(z.string().trim().min(1)).max(100).default([]),
+  humanApprovalRequired: z.boolean().default(true),
+})
+
+const restoreSchema = z.object({ action: z.literal("restoreSkillVersion"), skillId: z.string().min(1), versionId: z.string().min(1) })
+const updateDraftSchema = z.object({ action: z.literal("updateSkillDraft"), skillId: z.string().min(1), description: z.string().trim().max(1000), instructions: z.string().max(120000), department: z.string().trim().min(2).max(80), mechanism: z.enum(SKILL_MECHANISMS), companyIds: z.array(z.string().trim().min(1)).max(100).default([]), humanApprovalRequired: z.boolean().default(true) })
 
 function json(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers: { "Cache-Control": "private, no-store" } })
@@ -91,12 +109,14 @@ async function audit(actor: any, action: string, target: { collection: string; i
 export async function GET(request: Request) {
   try {
     await requireAutomationAdmin(request)
-    const [agents, customSkills, automations, executions, approvals] = await Promise.all([
+    const [agents, customSkills, automations, executions, approvals, imports, versions] = await Promise.all([
       limited(COLLECTIONS.agents),
       limited(COLLECTIONS.skills),
       limited(COLLECTIONS.automations),
       limited(COLLECTIONS.executions, 200),
       limited(COLLECTIONS.approvals, 200),
+      limited(COLLECTIONS.imports, 100),
+      limited(COLLECTIONS.versions, 200),
     ])
     const skills = [...AUTOPILOT_SKILL_CATALOG, ...customSkills]
     const overview = {
@@ -115,7 +135,7 @@ export async function GET(request: Request) {
         ...(executions.some((item: any) => item.status === "FALHOU" || item.status === "BLOQUEADO") ? ["Existem execuções com falha ou bloqueio para análise."] : []),
       ],
     }
-    return json({ ok: true, overview, agents, skills, automations, executions, approvals, providers: PROVIDER_CATALOG, adapters: MODULE_ADAPTERS })
+    return json({ ok: true, overview, agents, skills, automations, executions, approvals, imports, versions, skillMechanisms: SKILL_MECHANISMS, providers: PROVIDER_CATALOG, adapters: MODULE_ADAPTERS })
   } catch (error) {
     const status = error instanceof AutomationAccessError ? error.status : 500
     return json({ ok: false, error: error instanceof Error ? error.message : "Consulta indisponível." }, status)
@@ -125,7 +145,85 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const { actor } = await requireAutomationAdmin(request)
-    const raw = await request.json()
+    const contentType = request.headers.get("content-type") || ""
+    const formData = contentType.includes("multipart/form-data") ? await request.formData() : null
+    const raw: any = formData ? {
+      action: String(formData.get("action") || ""),
+      name: String(formData.get("name") || ""),
+      description: String(formData.get("description") || ""),
+      instructionText: String(formData.get("instructionText") || ""),
+      categoryId: String(formData.get("categoryId") || ""),
+      file: formData.get("file"),
+    } : await request.json()
+
+    if (raw.action === "analyzeSkillImport" || raw.action === "analyzeManualSkill") {
+      const file = raw.file instanceof File ? raw.file : null
+      let files
+      if (file) {
+        if (file.size > SKILL_IMPORT_LIMITS.maxPackageBytes) throw new AutomationAccessError("Arquivo acima do limite permitido.", 413)
+        const buffer = Buffer.from(await file.arrayBuffer())
+        files = file.name.toLowerCase().endsWith(".zip") ? inspectZip(buffer) : (() => {
+          if (!/\.(md|markdown|json)$/i.test(file.name)) throw new AutomationAccessError("Formato não suportado. Use SKILL.md, Markdown, JSON ou ZIP.", 400)
+          if (containsCredentialMarker(buffer.toString("utf8"))) throw new AutomationAccessError("Arquivo contém marcador de credencial e foi bloqueado.", 400)
+          return fixtureSkillFiles(buffer.toString("utf8"), file.name)
+        })()
+      } else {
+        const text = String(raw.instructionText || "")
+        if (text.length > 120000) throw new AutomationAccessError("Instruções acima do limite permitido.", 413)
+        files = fixtureSkillFiles(text, String(raw.name || "Skill manual"))
+      }
+      const analysis = analyzeSkillFiles(files, raw.name || undefined, raw.description || undefined)
+      const packageHash = contentHash(files.map((item) => `${item.path}:${item.sha256}`).join("|"))
+      const duplicate = await adminDb.collection(COLLECTIONS.imports).where("packageHash", "==", packageHash).limit(1).get()
+      if (!duplicate.empty) throw new AutomationAccessError("Este conteúdo já foi importado; selecione a versão existente.", 409)
+      const reference = adminDb.collection(COLLECTIONS.imports).doc()
+      await reference.create({ packageHash, sourceName: file?.name || "entrada-manual", sourceType: file ? (file.name.toLowerCase().endsWith(".zip") ? "ZIP" : "ARQUIVO") : "MANUAL", analysis, categoryId: raw.categoryId || null, status: "AGUARDANDO_ANALISE", importedBy: actor, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() })
+      await audit(actor, "SKILL_IMPORT_ANALYZED", { collection: COLLECTIONS.imports, id: reference.id }, { packageHash, fileCount: files.length })
+      return json({ ok: true, importId: reference.id, analysis, status: "AGUARDANDO_ANALISE" }, 201)
+    }
+
+    if (raw.action === "confirmSkillImport") {
+      const input = confirmImportSchema.parse(raw)
+      if (input.categoryId !== "CUSTOM" && !AUTOPILOT_SKILL_CATALOG.some((skill) => skill.id === input.categoryId)) throw new AutomationAccessError("Categoria de skill inválida.", 400)
+      const importReference = adminDb.collection(COLLECTIONS.imports).doc(input.importId)
+      const imported = await importReference.get()
+      if (!imported.exists) throw new AutomationAccessError("Importação não encontrada.", 404)
+      if (imported.data()?.status !== "AGUARDANDO_ANALISE") throw new AutomationAccessError("Importação já confirmada ou bloqueada.", 409)
+      const existing = await adminDb.collection(COLLECTIONS.skills).where("categoryId", "==", input.categoryId).limit(1).get()
+      const skillReference = existing.empty ? adminDb.collection(COLLECTIONS.skills).doc() : existing.docs[0].ref
+      const versionReference = adminDb.collection(COLLECTIONS.versions).doc()
+      const skill = imported.data()?.analysis || {}
+      const version = { skillId: skillReference.id, categoryId: input.categoryId, version: String(skill.version || "0.1.0"), sourceImportId: input.importId, packageHash: imported.data()?.packageHash, analysis: skill, department: input.department, mechanism: input.mechanism, companyIds: [...new Set(input.companyIds)], humanApprovalRequired: input.humanApprovalRequired, status: "IMPORTADA", active: false, createdBy: actor, createdAt: FieldValue.serverTimestamp() }
+      await adminDb.runTransaction(async (transaction) => {
+        transaction.set(skillReference, { name: skill.name || (input.categoryId === "CUSTOM" ? "Skill importada" : AUTOPILOT_SKILL_CATALOG.find((item) => item.id === input.categoryId)?.name), description: skill.description || "", categoryId: input.categoryId, department: input.department, status: "IMPORTADA", activeVersionId: null, draftVersionId: versionReference.id, externalExecutionEnabled: false, createdBy: actor, updatedAt: FieldValue.serverTimestamp() }, { merge: true })
+        transaction.create(versionReference, version)
+        transaction.update(importReference, { status: "IMPORTADA", skillId: skillReference.id, versionId: versionReference.id, confirmedBy: actor, confirmedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() })
+      })
+      await audit(actor, "SKILL_IMPORT_CONFIRMED", { collection: COLLECTIONS.skills, id: skillReference.id }, { versionId: versionReference.id, categoryId: input.categoryId })
+      return json({ ok: true, skillId: skillReference.id, versionId: versionReference.id, status: "IMPORTADA" })
+    }
+
+    if (raw.action === "restoreSkillVersion") {
+      const input = restoreSchema.parse(raw)
+      const version = await adminDb.collection(COLLECTIONS.versions).doc(input.versionId).get()
+      if (!version.exists || version.data()?.skillId !== input.skillId) throw new AutomationAccessError("Versão não encontrada para esta skill.", 404)
+      await adminDb.collection(COLLECTIONS.skills).doc(input.skillId).update({ draftVersionId: input.versionId, status: "EM_CONFIGURACAO", updatedAt: FieldValue.serverTimestamp() })
+      await audit(actor, "SKILL_VERSION_RESTORED", { collection: COLLECTIONS.versions, id: input.versionId }, { skillId: input.skillId })
+      return json({ ok: true, status: "EM_CONFIGURACAO" })
+    }
+
+    if (raw.action === "updateSkillDraft") {
+      const input = updateDraftSchema.parse(raw)
+      if (containsCredentialMarker(input.instructions)) throw new AutomationAccessError("Instruções contêm marcador de credencial e foram bloqueadas.", 400)
+      const skillReference = adminDb.collection(COLLECTIONS.skills).doc(input.skillId)
+      const skill = await skillReference.get()
+      if (!skill.exists) throw new AutomationAccessError("Skill não encontrada.", 404)
+      const versionReference = adminDb.collection(COLLECTIONS.versions).doc()
+      await versionReference.create({ skillId: input.skillId, version: `draft-${Date.now()}`, analysis: { ...skill.data(), description: input.description, instructions: input.instructions }, department: input.department, mechanism: input.mechanism, companyIds: [...new Set(input.companyIds)], humanApprovalRequired: input.humanApprovalRequired, status: "EM_CONFIGURACAO", active: false, createdBy: actor, createdAt: FieldValue.serverTimestamp() })
+      await skillReference.update({ description: input.description, department: input.department, draftVersionId: versionReference.id, status: "EM_CONFIGURACAO", updatedAt: FieldValue.serverTimestamp() })
+      await audit(actor, "SKILL_DRAFT_UPDATED", { collection: COLLECTIONS.skills, id: input.skillId }, { versionId: versionReference.id })
+      return json({ ok: true, versionId: versionReference.id, status: "EM_CONFIGURACAO" })
+    }
 
     if (raw.action === "decideApproval") {
       const input = decisionSchema.parse(raw)
