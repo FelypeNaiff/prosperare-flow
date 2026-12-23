@@ -8,6 +8,11 @@ import {
   CheckCircle2,
   CircleOff,
   Clock3,
+  Laptop,
+  Link2,
+  Pause,
+  Ban,
+  Unplug,
   FileClock,
   Loader2,
   Play,
@@ -43,10 +48,12 @@ type CentralData = {
   skillMechanisms: string[]
   providers: any[]
   adapters: any[]
+  devices: any[]
+  deviceExecutions: any[]
 }
 
 const EMPTY_DATA: CentralData = {
-  overview: {}, agents: [], skills: [], automations: [], executions: [], approvals: [], imports: [], versions: [], skillMechanisms: [], providers: [], adapters: [],
+  overview: {}, agents: [], skills: [], automations: [], executions: [], approvals: [], imports: [], versions: [], skillMechanisms: [], providers: [], adapters: [], devices: [], deviceExecutions: [],
 }
 
 const statusClass: Record<string, string> = {
@@ -79,6 +86,7 @@ export default function AutomacoesPage() {
   const [importCategory, setImportCategory] = useState("autopilot-04")
   const [importAnalysis, setImportAnalysis] = useState<any | null>(null)
   const [importId, setImportId] = useState<string | null>(null)
+  const [pairingCode, setPairingCode] = useState<{ code: string; expiresAt: string } | null>(null)
   const [form, setForm] = useState({ name: "", description: "", department: "CONTÁBIL", agentId: "", skillId: "", trigger: "MANUAL" })
   const isAdmin = ["ADMINISTRADOR", "SÓCIO"].includes(String(selectedUser?.profile || "").toUpperCase())
 
@@ -93,6 +101,20 @@ export default function AutomacoesPage() {
     })
     const body = await response.json()
     if (!response.ok || !body.ok) throw new Error(body.error || "Operação indisponível.")
+    return body
+  }, [user])
+
+  const agentAdminAction = useCallback(async (action: string, deviceId?: string) => {
+    if (!user) throw new Error("Sessão indisponível.")
+    const token = await user.getIdToken()
+    const response = await fetch("/api/agent-windows", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action, deviceId }),
+      cache: "no-store",
+    })
+    const body = await response.json()
+    if (!response.ok || !body.ok) throw new Error(body.error || "Operação de dispositivo indisponível.")
     return body
   }, [user])
 
@@ -172,6 +194,16 @@ export default function AutomacoesPage() {
     } catch (error) { toast({ title: "Confirmação não realizada", description: error instanceof Error ? error.message : "Falha desconhecida.", variant: "destructive" }) } finally { setSaving(false) }
   }
 
+  async function createPairing() {
+    try {
+      const result = await agentAdminAction("createPairing")
+      setPairingCode({ code: result.code, expiresAt: result.expiresAt })
+      toast({ title: "Código de pareamento criado", description: "Use uma única vez no agente Windows e aguarde aprovação." })
+    } catch (error) {
+      toast({ title: "Pareamento não iniciado", description: error instanceof Error ? error.message : "Falha desconhecida.", variant: "destructive" })
+    }
+  }
+
   if (!isAdmin) {
     return (
       <Card className="max-w-xl mx-auto mt-16 border-red-100">
@@ -217,6 +249,7 @@ export default function AutomacoesPage() {
           <TabsTrigger value="automations">Automações</TabsTrigger>
           <TabsTrigger value="executions">Execuções</TabsTrigger>
           <TabsTrigger value="approvals">Aprovações</TabsTrigger>
+          <TabsTrigger value="devices">Dispositivos Windows</TabsTrigger>
           <TabsTrigger value="integrations">Integrações</TabsTrigger>
         </TabsList>
 
@@ -243,6 +276,7 @@ export default function AutomacoesPage() {
         <TabsContent value="automations"><EntitySection title="Automações" description="Novas automações são sempre criadas desativadas." items={data.automations} empty="Nenhuma automação cadastrada." onAdd={() => setModal("createAutomation")} /></TabsContent>
         <TabsContent value="executions"><HistorySection items={data.executions} /></TabsContent>
         <TabsContent value="approvals"><ApprovalSection items={data.approvals} request={request} onComplete={load} /></TabsContent>
+        <TabsContent value="devices"><DeviceSection devices={data.devices} executions={data.deviceExecutions} onPair={createPairing} pairingCode={pairingCode} onAction={async (action, deviceId) => { try { await agentAdminAction(action, deviceId); toast({ title: "Dispositivo atualizado" }); await load() } catch (error) { toast({ title: "Ação não realizada", description: error instanceof Error ? error.message : "Falha desconhecida.", variant: "destructive" }) } }} /></TabsContent>
         <TabsContent value="integrations" className="grid lg:grid-cols-2 gap-4">
           <Card><CardHeader><CardTitle>Provedores</CardTitle><CardDescription>Nenhuma chamada real ou paga está habilitada.</CardDescription></CardHeader><CardContent className="space-y-2">{data.providers.map((item) => <Row key={item.id} title={item.name} status={item.status} />)}</CardContent></Card>
           <Card><CardHeader><CardTitle>Adaptadores</CardTitle><CardDescription>Contratos preparados; conexões externas indisponíveis.</CardDescription></CardHeader><CardContent className="space-y-2">{data.adapters.map((item) => <Row key={item.name} title={item.name} status={item.status} />)}</CardContent></Card>
@@ -313,4 +347,20 @@ function ApprovalSection({ items, request, onComplete }: { items: any[]; request
     } finally { setBusy(null) }
   }
   return <Card><CardHeader><CardTitle>Central de aprovações</CardTitle><CardDescription>Decisões são validadas e auditadas no backend.</CardDescription></CardHeader><CardContent>{items.length === 0 ? <p className="text-sm text-slate-400 py-10 text-center">Nenhuma aprovação pendente.</p> : <div className="space-y-3">{items.map((item) => <div key={item.id} className="rounded-xl border border-slate-200 p-4 space-y-3"><div className="flex items-start justify-between gap-3"><div><p className="font-semibold text-slate-800">{item.actionProposed || item.action || "Ação administrativa"}</p><p className="text-xs text-slate-500">Empresa: {item.companyId || "não especificada"}</p><p className="text-xs text-slate-500">Agente: {item.agentId || "não especificado"}</p></div><StatusBadge value={item.status} /></div>{item.status === "PENDENTE" && <div className="flex gap-2"><Button size="sm" onClick={() => void decide(item.id, "APROVADA")} disabled={busy === item.id}><ShieldCheck className="h-4 w-4 mr-1" />Aprovar</Button><Button size="sm" variant="outline" onClick={() => void decide(item.id, "REJEITADA")} disabled={busy === item.id}><XCircle className="h-4 w-4 mr-1" />Rejeitar</Button></div>}</div>)}</div>}</CardContent></Card>
+}
+
+function DeviceSection({ devices, executions, onPair, pairingCode, onAction }: { devices: any[]; executions: any[]; onPair: () => Promise<void>; pairingCode: { code: string; expiresAt: string } | null; onAction: (action: string, deviceId: string) => Promise<void> }) {
+  return <div className="space-y-4">
+    <Card>
+      <CardHeader className="flex-row items-center justify-between gap-4">
+        <div><CardTitle className="flex items-center gap-2"><Laptop className="h-5 w-5 text-blue-600" />Agentes Windows</CardTitle><CardDescription>Dispositivos iniciam conexões de saída HTTPS; nenhuma porta pública é aberta.</CardDescription></div>
+        <Button onClick={() => void onPair()}><Link2 className="h-4 w-4 mr-2" />Gerar pareamento</Button>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {pairingCode && <div className="rounded-xl border border-blue-200 bg-blue-50 p-4"><p className="text-xs font-bold uppercase text-blue-700">Código temporário de uso único</p><p className="text-3xl font-mono font-black tracking-[0.25em] text-blue-900 mt-1">{pairingCode.code}</p><p className="text-xs text-blue-700 mt-2">Expira em {new Date(pairingCode.expiresAt).toLocaleString("pt-BR")}. O dispositivo ainda exige aprovação administrativa.</p></div>}
+        {devices.length === 0 ? <p className="text-sm text-slate-400 py-10 text-center">Nenhum dispositivo vinculado. Gere um código para iniciar o pareamento.</p> : <div className="grid lg:grid-cols-2 gap-3">{devices.map((device) => <div key={device.id} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3"><div className="flex items-start justify-between gap-3"><div><p className="font-semibold text-slate-800">{device.deviceName || device.id}</p><p className="text-xs font-mono text-slate-500">{device.id}</p></div><StatusBadge value={device.status} /></div><div className="grid grid-cols-2 gap-2 text-xs text-slate-600"><span>Versão: <strong>{device.agentVersion || "—"}</strong></span><span>SO: <strong>{device.operatingSystem || "—"}</strong></span><span>Status: <strong>{device.connectionStatus || "OFFLINE"}</strong></span><span>Última comunicação: <strong>{device.lastSeenAt ? new Date(device.lastSeenAt).toLocaleString("pt-BR") : "—"}</strong></span></div><p className="text-xs text-slate-500">Capacidades: {Object.entries(device.capabilities || {}).filter(([, value]) => value === true).map(([key]) => key).join(", ") || "diagnóstico básico"}</p><div className="flex flex-wrap gap-2"><Button size="sm" onClick={() => void onAction("authorizeDevice", device.id)} disabled={device.status === "AUTHORIZED"}><ShieldCheck className="h-3.5 w-3.5 mr-1" />Autorizar</Button><Button size="sm" variant="outline" onClick={() => void onAction("queueDiagnostic", device.id)} disabled={device.status !== "AUTHORIZED"}><CheckCircle2 className="h-3.5 w-3.5 mr-1" />Diagnóstico</Button><Button size="sm" variant="outline" onClick={() => void onAction(device.status === "PAUSED" ? "authorizeDevice" : "pauseDevice", device.id)} disabled={device.status === "BLOCKED" || device.status === "REVOKED"}><Pause className="h-3.5 w-3.5 mr-1" />{device.status === "PAUSED" ? "Retomar" : "Pausar"}</Button><Button size="sm" variant="outline" onClick={() => void onAction("blockDevice", device.id)} disabled={device.status === "BLOCKED"}><Ban className="h-3.5 w-3.5 mr-1" />Bloquear</Button><Button size="sm" variant="ghost" onClick={() => void onAction("revokeDevice", device.id)} disabled={device.status === "REVOKED"}><Unplug className="h-3.5 w-3.5 mr-1" />Revogar</Button></div></div>)}</div>}
+      </CardContent>
+    </Card>
+    <Card><CardHeader><CardTitle>Histórico de agentes Windows</CardTitle><CardDescription>Resultados técnicos registrados pelo backend, sem acesso a portais ou arquivos pessoais.</CardDescription></CardHeader><CardContent>{executions.length === 0 ? <p className="text-sm text-slate-400 py-8 text-center">Nenhuma execução de dispositivo registrada.</p> : <div className="space-y-2">{executions.map((item) => <div key={item.id} className="flex items-center justify-between rounded-lg border border-slate-100 p-3"><div><p className="text-sm font-medium text-slate-700">{item.operation || "Diagnóstico"}</p><p className="text-xs text-slate-400">{item.deviceId} · {item.finishedAt ? new Date(item.finishedAt).toLocaleString("pt-BR") : "em andamento"}</p></div><StatusBadge value={item.status} /></div>)}</div>}</CardContent></Card>
+  </div>
 }

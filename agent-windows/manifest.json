@@ -1,0 +1,14 @@
+{
+  "name": "Prosperare Agent Windows",
+  "version": "0.1.0",
+  "runtime": "Node.js LTS",
+  "supportedOperatingSystems": ["Windows 10", "Windows 11"],
+  "entrypoint": "agent.mjs",
+  "userInterface": "ProsperareAgent.ps1",
+  "protocolVersion": "1.0",
+  "operations": ["DIAGNOSTIC_DEVICE"],
+  "network": "HTTPS outbound only",
+  "signed": false,
+  "externalExecutionEnabled": false,
+  "fiscalOperationsEnabled": false
+}

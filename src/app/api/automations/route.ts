@@ -27,6 +27,8 @@ const COLLECTIONS = {
   audits: "automationAuditLogs",
   imports: "automationSkillImports",
   versions: "automationSkillVersions",
+  devices: "agentWindowsDevices",
+  deviceExecutions: "agentWindowsExecutions",
 } as const
 
 const SKILL_MECHANISMS = ["FLOW_DETERMINISTICO", "OPENAI", "ANTHROPIC_CLAUDE", "GOOGLE_GEMINI", "AGENTE_LOCAL_WINDOWS", "API_EXTERNA_OFICIAL", "OPERADOR_ASSISTIDO"] as const
@@ -109,7 +111,7 @@ async function audit(actor: any, action: string, target: { collection: string; i
 export async function GET(request: Request) {
   try {
     await requireAutomationAdmin(request)
-    const [agents, customSkills, automations, executions, approvals, imports, versions] = await Promise.all([
+    const [agents, customSkills, automations, executions, approvals, imports, versions, devices, deviceExecutions] = await Promise.all([
       limited(COLLECTIONS.agents),
       limited(COLLECTIONS.skills),
       limited(COLLECTIONS.automations),
@@ -117,6 +119,8 @@ export async function GET(request: Request) {
       limited(COLLECTIONS.approvals, 200),
       limited(COLLECTIONS.imports, 100),
       limited(COLLECTIONS.versions, 200),
+      limited(COLLECTIONS.devices, 200),
+      limited(COLLECTIONS.deviceExecutions, 100),
     ])
     const skills = [...AUTOPILOT_SKILL_CATALOG, ...customSkills]
     const overview = {
@@ -135,7 +139,7 @@ export async function GET(request: Request) {
         ...(executions.some((item: any) => item.status === "FALHOU" || item.status === "BLOQUEADO") ? ["Existem execuções com falha ou bloqueio para análise."] : []),
       ],
     }
-    return json({ ok: true, overview, agents, skills, automations, executions, approvals, imports, versions, skillMechanisms: SKILL_MECHANISMS, providers: PROVIDER_CATALOG, adapters: MODULE_ADAPTERS })
+    return json({ ok: true, overview, agents, skills, automations, executions, approvals, imports, versions, devices, deviceExecutions, skillMechanisms: SKILL_MECHANISMS, providers: PROVIDER_CATALOG, adapters: MODULE_ADAPTERS })
   } catch (error) {
     const status = error instanceof AutomationAccessError ? error.status : 500
     return json({ ok: false, error: error instanceof Error ? error.message : "Consulta indisponível." }, status)
